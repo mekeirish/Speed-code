@@ -78,6 +78,7 @@ h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;
 .rc.fail::before{border-color:var(--err)}
 .rc.busy::before{display:none}
 .rc.fail{border-color:var(--err);animation:shake .4s}
+.rc.idea{border:2px dashed var(--acc);color:var(--acc);font-size:24px;background:rgba(168,184,208,.08)}
 .rc.busy{cursor:progress;animation:none}
 .cnt{
   position:absolute;top:-6px;right:-6px;min-width:22px;height:22px;border-radius:11px;padding:0 5px;
@@ -912,7 +913,7 @@ function activeText(){
   const old = !first && curIndex() < state.versions.length - 1;
   if (first){
     title = 'Étape 1 · Coller le code de départ';
-    sub = settings.pasteOnTap ? 'Copie ton code HTML, puis touche le rond' : 'Touche le rond, puis colle ton code HTML';
+    sub = settings.pasteOnTap ? 'Copie ton code HTML, puis touche ce rond · pas de code ? Commence par « Idée »' : 'Touche ce rond, puis colle ton code HTML · pas de code ? Commence par « Idée »';
   } else if (failed){
     title = 'Étape ' + (state.versions.length + 1) + ' · Coller la correction de l\'IA';
     sub = 'Essai ' + la.n + ' échoué : ' + short(la.errors[0], 120);
@@ -934,6 +935,26 @@ function doneItem(v, i){
     onclick: function(){ restore(i); }
   }, String(v.n));
   return h('div', { class: 'ritem' }, btn, h('div', { class: 'rl' + (last ? ' on' : '') }, v.kind === 'init' ? 'Départ' : 'Étape ' + v.n));
+}
+const STARTER_PROMPT = [
+  "Tu vas m'aider à créer une application web (utilisable sur téléphone) à partir de zéro, même si je ne connais rien au code.",
+  "",
+  "Commence par me demander : « Qu'est-ce que tu veux créer ? ». Ensuite pose-moi, une seule question à la fois, des questions simples pour bien comprendre mon idée (à quoi elle sert, ce que je veux voir à l'écran, le style et les couleurs).",
+  "",
+  "Quand tu as assez d'informations, écris-moi le code COMPLET :",
+  "- un seul fichier HTML (HTML, CSS et JavaScript ensemble), prêt à fonctionner tel quel ;",
+  "- pensé d'abord pour l'écran d'un téléphone ;",
+  "- sans bibliothèque externe, sauf si je te le demande ;",
+  "- dans un seul bloc de code, sans jamais couper ni abréger (pas de « ... »), avec seulement une courte phrase avant ou après.",
+  "",
+  "Je collerai ce code dans mon outil, puis je te demanderai des modifications."
+].join("\n");
+function ideaItem(){
+  const btn = h('button', {
+    class: 'rc idea', title: 'Copier le prompt de départ pour l\'IA',
+    onclick: function(){ copyText(STARTER_PROMPT, 'Prompt copié — colle-le à l\'IA et réponds à ses questions'); }
+  }, '✎');
+  return h('div', { class: 'ritem' }, btn, h('div', { class: 'rl' }, 'Idée'));
 }
 
 function activeItem(){
@@ -1041,6 +1062,8 @@ function render(){
   const rib = $('#ribbon');
   const keep = rib.scrollLeft;
   rib.textContent = '';
+  rib.append(ideaItem());
+  rib.append(h('div', { class: 'rlink' }));
   state.versions.forEach(function(vv, i){
     rib.append(doneItem(vv, i));
     rib.append(h('div', { class: 'rlink' }));
