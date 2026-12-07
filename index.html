@@ -61,6 +61,8 @@ h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;
   content:"✓";position:absolute;right:-3px;bottom:-3px;width:21px;height:21px;border-radius:50%;
   background:#141416;color:var(--c);font-size:12px;display:grid;place-items:center;border:2px solid var(--bg);
 }
+.rc.done:not(.cur){opacity:.6}
+.rc.done.cur{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--acc)}
 .rc.active{border-color:var(--acc);animation:pulse 2s infinite;font-size:22px}
 .rc.fail{border-color:var(--err);animation:shake .4s}
 .rc.busy{cursor:progress;animation:none}
@@ -681,7 +683,13 @@ let state = { versions: [], attempts: [] };
 let settings = { runtimeTest: true, pasteOnTap: true };
 let busy = false, busyMsg = '', softError = '', lastRemoved = null;
 
-function lastVersion(){ return state.versions[state.versions.length - 1]; }
+function lastVersion(){ return state.versions[curIndex()]; }
+/* Index de la version affichée (toutes les versions sont conservées) */
+function curIndex(){
+  const n = state.versions.length;
+  const c = state.cur;
+  return (Number.isInteger(c) && c >= 0 && c < n) ? c : n - 1;
+}
 
 async function save(){
   try{ await dbSet('state', state); }
@@ -817,10 +825,11 @@ async function submitResponse(raw){
     return;
   }
   state.versions.push({
-    id: Date.now(), n: base.n + 1, kind: 'blocks', code: r.code, time: Date.now(),
+    id: Date.now(), n: state.versions.length + 1, from: base.n, kind: 'blocks', code: r.code, time: Date.now(),
     summary: describe(r.changes), names: [].concat(r.changes.modified, r.changes.added, r.changes.deleted),
     warnings: r.warnings || [], rt: rt
   });
+  state.cur = state.versions.length - 1;
   state.attempts = [];
   await save();
   render();
@@ -838,28 +847,25 @@ function celebrate(){
 
 async function restore(i){
   if (busy) return;
-  const last = state.versions.length - 1;
+  const last = curIndex();
   if (i === last){
     if (state.attempts.length){ state.attempts = []; await save(); render(); toast('Essais échoués effacés'); }
     else toast('Tu es déjà sur cette version');
     return;
   }
   const v = state.versions[i];
-  const k = last - i;
-  const ok = await confirmSheet('Revenir à l\'étape ' + v.n + ' ?',
-    'Le code reviendra exactement à cette version. ' + plural(k, 'étape') + ' ' + (k > 1 ? 'suivantes seront effacées' : 'suivante sera effacée') + '.',
-    'Revenir');
+  const prev = last;
+  const ok = i !== last;
   if (!ok) return;
-  lastRemoved = { versions: state.versions.slice(i + 1), attempts: state.attempts };
-  state.versions = state.versions.slice(0, i + 1);
+  state.cur = i;
   state.attempts = [];
+  softError = '';
   await save();
   render();
-  toast('Retour à l\'étape ' + v.n, 'Annuler', async function(){
-    if (!lastRemoved) return;
-    state.versions = state.versions.concat(lastRemoved.versions);
-    state.attempts = lastRemoved.attempts;
-    lastRemoved = null;
+  toast('Étape ' + v.n + (i < state.versions.length - 1 ? ' · les suivantes sont conservées' : ''), 'Revenir', async function(){
+    if (prev < 0 || prev >= state.versions.length) return;
+    state.cur = prev;
+    state.attempts = [];
     await save();
     render();
   });
@@ -894,6 +900,7 @@ function activeText(){
   const failed = state.attempts.length > 0;
   const la = failed ? state.attempts[state.attempts.length - 1] : null;
   let title, sub;
+  const old = !first && curIndex() < state.versions.length - 1;
   if (first){
     title = 'Étape 1 · Coller le code de départ';
     sub = settings.pasteOnTap ? 'Copie ton code HTML, puis touche le rond' : 'Touche le rond, puis colle ton code HTML';
@@ -904,13 +911,14 @@ function activeText(){
     title = 'Étape ' + (state.versions.length + 1) + ' · Coller la réponse de l\'IA';
     sub = settings.pasteOnTap ? 'Copie les blocs de l\'IA, puis touche le rond' : 'Touche le rond, puis colle la réponse de l\'IA';
   }
+  if (old) sub += ' · à partir de l\'étape ' + lastVersion().n + ' (les autres sont conservées)';
   if (busy) sub = busyMsg;
   if (softError) sub = softError;
   return { title: title, sub: sub, first: first, failed: failed };
 }
 
 function doneItem(v, i){
-  const last = i === state.versions.length - 1;
+  const last = i === curIndex();
   const btn = h('button', {
     class: 'rc done' + (last ? ' cur' : ''), style: nodeStyle(i),
     title: last ? 'Version actuelle' : 'Revenir à l\'étape ' + v.n,
@@ -1022,13 +1030,17 @@ function render(){
   $('#bar').hidden = !v;
 
   const rib = $('#ribbon');
+  const keep = rib.scrollLeft;
   rib.textContent = '';
   state.versions.forEach(function(vv, i){
     rib.append(doneItem(vv, i));
     rib.append(h('div', { class: 'rlink' }));
   });
   rib.append(activeItem());
-  requestAnimationFrame(function(){ rib.scrollTo({ left: rib.scrollWidth, behavior: 'smooth' }); });
+  const grew = rib._n !== state.versions.length;
+  rib._n = state.versions.length;
+  if (grew) requestAnimationFrame(function(){ rib.scrollTo({ left: rib.scrollWidth, behavior: 'smooth' }); });
+  else rib.scrollLeft = keep;
 
   renderInfo();
   syncPreview();
@@ -1101,7 +1113,7 @@ if (window.ResizeObserver) new ResizeObserver(fitPreview).observe($('.stage'));
   loadSettings();
   try{
     const s = await dbGet('state');
-    if (s && Array.isArray(s.versions)) state = { versions: s.versions, attempts: s.attempts || [] };
+    if (s && Array.isArray(s.versions)) state = { versions: s.versions, attempts: s.attempts || [], cur: s.cur };
   }catch(e){
     toast('Stockage local indisponible : rien ne sera sauvegardé');
   }
