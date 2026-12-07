@@ -40,6 +40,9 @@ header{
 }
 h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;color:var(--txt)}
 #proj{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:58vw}
+#proj{cursor:pointer}
+#proj.note{color:var(--acc);font-weight:600;animation:fade .25s}
+#proj.note::after{content:" ›";opacity:.7}
 .ic{
   width:40px;height:40px;border-radius:12px;border:1px solid var(--line2);background:var(--card);
   color:var(--txt);cursor:pointer;flex:0 0 40px;display:grid;place-items:center;padding:0;
@@ -67,6 +70,11 @@ h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;
 .rc.cur::after{
   content:"✓";position:absolute;right:-3px;bottom:-3px;width:21px;height:21px;border-radius:50%;
   background:#141416;color:var(--c);font-size:12px;display:grid;place-items:center;border:2px solid var(--bg);
+}
+.rc{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.rc.star::before{
+  content:"★";position:absolute;left:-3px;top:-3px;width:21px;height:21px;border-radius:50%;
+  background:#141416;color:var(--warn);font-size:11px;display:grid;place-items:center;border:2px solid var(--bg);
 }
 .rc.done:not(.cur){opacity:.6}
 .rc.done.cur{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--acc)}
@@ -186,6 +194,11 @@ h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;
 .ot{flex:1;min-width:0}
 .ottl{font-weight:700;font-size:15px}
 .osub{font-size:12.5px;color:var(--mut);margin-top:3px;line-height:1.35}
+.pjx{border:0;background:transparent;color:var(--mut);font-size:24px;line-height:1;padding:6px 10px;cursor:pointer}
+.opt.pj{cursor:pointer}
+.opt.on .ottl{color:var(--acc)}
+.logo{cursor:pointer}
+.logo:active{transform:scale(.94)}
 .sw{
   flex:0 0 54px;width:54px;height:32px;border-radius:16px;border:0;background:#33333a;
   position:relative;cursor:pointer;transition:background .2s;padding:0;
@@ -698,6 +711,124 @@ async function dbSet(k, v){
     tx.onerror = function(){ rej(tx.error); };
   });
 }
+/* Différences ligne à ligne (algorithme de Myers) : liste de [début, nb supprimées, lignes insérées] */
+function diffLines(a, b){
+  let p = 0;
+  while (p < a.length && p < b.length && a[p] === b[p]) p++;
+  let s = 0;
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
+  const A = a.slice(p, a.length - s), B = b.slice(p, b.length - s);
+  const n = A.length, m = B.length;
+  if (!n && !m) return [];
+  if (!n) return [[p, 0, B]];
+  if (!m) return [[p, n, []]];
+  const max = Math.min(n + m, 700), off = max + 1;
+  const v = new Int32Array(2 * max + 3);
+  const trace = [];
+  let D = -1;
+  for (let d = 0; d <= max && D < 0; d++){
+    trace.push(v.slice());
+    for (let k = -d; k <= d; k += 2){
+      let x = (k === -d || (k !== d && v[off + k - 1] < v[off + k + 1])) ? v[off + k + 1] : v[off + k - 1] + 1;
+      let y = x - k;
+      while (x < n && y < m && A[x] === B[y]){ x++; y++; }
+      v[off + k] = x;
+      if (x >= n && y >= m){ D = d; break; }
+    }
+  }
+  if (D < 0) return null;
+  const edits = [];
+  let x = n, y = m;
+  for (let d = D; d > 0; d--){
+    const vv = trace[d], k = x - y;
+    const down = (k === -d || (k !== d && vv[off + k - 1] < vv[off + k + 1]));
+    const pk = down ? k + 1 : k - 1;
+    const px = vv[off + pk], py = px - pk;
+    if (down) edits.push([0, px, B[py]]); else edits.push([1, px]);
+    x = px; y = py;
+  }
+  edits.reverse();
+  const out = [];
+  let h = null;
+  edits.forEach(function(e){
+    if (!h || e[1] !== h[0] + h[1]){ h = [e[1], 0, []]; out.push(h); }
+    if (e[0]) h[1]++; else h[2].push(e[2]);
+  });
+  out.forEach(function(q){ q[0] += p; });
+  return out;
+}
+function applyPatch(baseCode, hunks){
+  const L = baseCode.split('\n'), out = [];
+  let pos = 0;
+  hunks.forEach(function(h){
+    while (pos < h[0]) out.push(L[pos++]);
+    for (let k = 0; k < h[2].length; k++) out.push(h[2][k]);
+    pos = h[0] + h[1];
+  });
+  while (pos < L.length) out.push(L[pos++]);
+  return out.join('\n');
+}
+/* Prépare un projet pour le stockage : chaque étape ne garde que ses différences (vérifiées) */
+function packProject(st){
+  const vs = st.versions;
+  return {
+    cur: st.cur, attempts: st.attempts,
+    versions: vs.map(function(v, i){
+      const o = Object.assign({}, v);
+      delete o.patch;
+      if (i === 0) return o;
+      if (v.patch === undefined){
+        const bi = Math.max(0, Math.min((v.from || v.n - 1) - 1, i - 1));
+        const h = diffLines(vs[bi].code.split('\n'), v.code.split('\n'));
+        const ok = h && JSON.stringify(h).length < v.code.length * 0.7 && applyPatch(vs[bi].code, h) === v.code;
+        v.patch = ok ? { b: bi, h: h } : false;
+      }
+      if (v.patch){ delete o.code; o.p = v.patch; }
+      return o;
+    })
+  };
+}
+function unpackProject(raw){
+  const vs = [];
+  (raw.versions || []).forEach(function(v){
+    const o = Object.assign({}, v);
+    if (typeof o.code !== 'string'){
+      const base = o.p ? vs[o.p.b] : null;
+      o.code = base ? applyPatch(base.code, o.p.h) : '';
+      if (base) o.patch = o.p;
+    }
+    delete o.p;
+    vs.push(o);
+  });
+  return { versions: vs, attempts: Array.isArray(raw.attempts) ? raw.attempts : [], cur: raw.cur };
+}
+async function loadProject(id){
+  const raw = await dbGet('p:' + id);
+  state = raw ? unpackProject(raw) : { versions: [], attempts: [] };
+  softError = '';
+  noteText = '';
+  previewId = null;
+}
+/* Charge la liste des projets (et reprend l'ancien stockage à projet unique) */
+async function loadAll(){
+  const m = await dbGet('meta');
+  let old = null;
+  if (m && Array.isArray(m.list) && m.list.length) meta = m;
+  else {
+    old = await dbGet('state');
+    meta = { active: 1, next: 2, list: [{ id: 1, title: '', time: Date.now(), n: 0 }] };
+    if (old && Array.isArray(old.versions)) await dbSet('p:1', old); else old = null;
+  }
+  const maxId = Math.max.apply(null, meta.list.map(function(p){ return p.id; }));
+  meta.next = Math.max(meta.next || 1, maxId + 1);
+  if (!meta.list.some(function(p){ return p.id === meta.active; })) meta.active = meta.list[0].id;
+  await loadProject(meta.active);
+  if (old){
+    await save();
+    const back = unpackProject(await dbGet('p:' + meta.active));
+    if (back.versions.length === state.versions.length && back.versions.every(function(v, i){ return v.code === state.versions[i].code; })) await dbSet('state', null);
+  }
+}
 
 
 /* =====================================================================
@@ -707,8 +838,180 @@ async function dbSet(k, v){
 let state = { versions: [], attempts: [] };
 let settings = { runtimeTest: true, pasteOnTap: true, express: false };
 let busy = false, busyMsg = '', softError = '', lastRemoved = null;
+let meta = { active: 1, next: 2, list: [{ id: 1, title: '', time: 0, n: 0 }] };
 
 function lastVersion(){ return state.versions[curIndex()]; }
+/* Éléments repérés dans les changements : [balise, au singulier, au pluriel] */
+const NOTE_TAGS = [
+  ['button', 'un bouton', 'boutons'], ['input', 'un champ', 'champs'], ['select', 'une liste', 'listes'],
+  ['textarea', 'une zone de texte', 'zones de texte'], ['img', 'une image', 'images'], ['canvas', 'un canvas', 'canvas'],
+  ['table', 'un tableau', 'tableaux'], ['a', 'un lien', 'liens'], ['svg', 'une icône', 'icônes']
+];
+/* Fonctionnalités techniques repérées : [motif, nom, féminin ?] */
+const NOTE_FEATURES = [
+  [/firebase|firestore|initializeApp|getDatabase|getAuth/i, 'Firebase', false],
+  [/localStorage|sessionStorage/, 'Sauvegarde locale', true],
+  [/indexedDB/, 'Base IndexedDB', true],
+  [/new\s+Worker\s*\(/, 'Worker', false],
+  [/serviceWorker/, 'Service worker', false],
+  [/workers\.dev|api\.cloudflare|cf-proxy/i, 'Worker Cloudflare', false],
+  [/\bfetch\s*\(|XMLHttpRequest|axios/, 'Appel réseau (API)', false],
+  [/WebSocket|EventSource|socket\.io/, 'Temps réel', false],
+  [/Notification\.|pushManager|PushManager/, 'Notifications', true],
+  [/geolocation/, 'Géolocalisation', true],
+  [/getUserMedia|MediaRecorder/, 'Caméra / micro', false],
+  [/AudioContext|new\s+Audio\s*\(/, 'Son', false],
+  [/getContext\s*\(/, 'Dessin canvas', false],
+  [/navigator\.clipboard/, 'Copier-coller', false],
+  [/manifest\.json|rel=["']manifest/, 'PWA (manifest)', true],
+  [new RegExp('<' + 'script[^>]*\\ssrc=', 'i'), 'Bibliothèque externe', true],
+  [/@media/, 'Adaptation d\'écran', true]
+];
+let noteText = '', noteTimer = 0;
+/* Lignes ajoutées / retirées entre deux versions du code */
+function lineDiff(a, b){
+  const cnt = new Map();
+  a.split('\n').forEach(function(l){ l = l.trim(); if (l) cnt.set(l, (cnt.get(l) || 0) + 1); });
+  const added = [];
+  b.split('\n').forEach(function(l){
+    l = l.trim();
+    if (!l) return;
+    const c = cnt.get(l);
+    if (c) cnt.set(l, c - 1); else added.push(l);
+  });
+  const removed = [];
+  cnt.forEach(function(c, l){ for (let k = 0; k < c; k++) removed.push(l); });
+  return { added: added, removed: removed };
+}
+function countTag(lines, tag){
+  const m = lines.join('\n').match(new RegExp('<' + tag + '[\\s>/]', 'gi'));
+  return m ? m.length : 0;
+}
+/* Propriétés de style réellement changées entre les lignes retirées et ajoutées */
+function propDelta(added, removed){
+  const re = /(--[\w-]+|[a-z-]+)\s*:\s*([^;{}]+)/gi;
+  const read = function(lines){
+    const m = {};
+    lines.join('\n').replace(re, function(_, p, val){ p = p.toLowerCase(); (m[p] = m[p] || []).push(val.trim()); return _; });
+    return m;
+  };
+  const A = read(added), R = read(removed);
+  const changed = [], fresh = [];
+  Object.keys(A).forEach(function(p){
+    const nw = A[p].filter(function(x){ return !R[p] || R[p].indexOf(x) === -1; });
+    if (!nw.length) return;
+    (R[p] ? changed : fresh).push({ p: p, v: nw.join(' ') });
+  });
+  return { changed: changed, fresh: fresh };
+}
+const noteCache = new Map();
+/* Nom de bloc technique -> phrase lisible */
+function friendlyBlock(n){
+  const k = n.indexOf(':');
+  const type = k < 0 ? n : n.slice(0, k), name = k < 0 ? '' : n.slice(k + 1);
+  if (type === 'fn' || type === 'method') return 'Fonction ' + name;
+  if (type === 'css') return 'Style ' + name;
+  if (type === 'html') return 'Interface ' + name;
+  if (type === 'const' || type === 'let' || type === 'assign') return 'Donnée ' + name;
+  return 'Code modifié';
+}
+/* Liste complète des changements d'une étape (mise en cache) */
+function noteList(i){
+  const v = state.versions[i];
+  if (!v) return { items: [], plus: 0, minus: 0 };
+  const key = v.id + ':' + (v.from || 0) + ':' + v.code.length;
+  if (noteCache.has(key)) return noteCache.get(key);
+  const r = { items: [], plus: 0, minus: 0 };
+  if (v.kind === 'init' || i === 0){
+    r.items.push('Code de départ');
+    r.items.push(v.blocks ? v.blocks + ' bloc' + (v.blocks > 1 ? 's' : '') : kb(v.code.length));
+    noteCache.set(key, r);
+    return r;
+  }
+  const base = state.versions[(v.from || v.n - 1) - 1] || state.versions[i - 1];
+  if (!base){ r.items.push(v.summary || 'Code modifié'); return r; }
+  const d = lineDiff(base.code, v.code);
+  const add = d.added.join('\n'), rem = d.removed.join('\n');
+  const out = r.items;
+  r.plus = d.added.length; r.minus = d.removed.length;
+  NOTE_FEATURES.forEach(function(f){
+    const a = f[0].test(add), b = f[0].test(rem);
+    if (a && !b) out.push(f[1] + (f[2] ? ' ajoutée' : ' ajouté'));
+    else if (b && !a) out.push(f[1] + (f[2] ? ' retirée' : ' retiré'));
+  });
+  NOTE_TAGS.forEach(function(t){
+    const n = countTag(d.added, t[0]) - countTag(d.removed, t[0]);
+    if (n > 0) out.push(n > 1 ? 'Ajout de ' + n + ' ' + t[2] : 'Ajout ' + t[1].replace(/^(un|une) /, 'd\'$1 '));
+    else if (n < 0) out.push(n < -1 ? 'Retrait de ' + (-n) + ' ' + t[2] : 'Retrait ' + t[1].replace(/^(un|une) /, 'd\'$1 '));
+  });
+  const pd = propDelta(d.added, d.removed);
+  const all = pd.changed.concat(pd.fresh);
+  const isCol = function(x){ return /^(color|background(-color|-image)?|border(-color)?|fill|stroke|--[\w-]+)$/.test(x.p) && /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(|gradient/i.test(x.v); };
+  const isSize = function(x){ return /^(font-size|width|height|min-width|max-width|min-height|max-height|padding|margin|gap|border-radius)$/.test(x.p); };
+  const isAnim = function(x){ return /^(animation|transition)/.test(x.p); };
+  const isLay = function(x){ return /^(display|position|flex|flex-[\w-]+|grid|grid-[\w-]+|justify-content|align-items)$/.test(x.p); };
+  if (pd.changed.some(isCol)) out.push('Couleurs modifiées');
+  else if (pd.fresh.some(isCol)) out.push('Couleur ajoutée');
+  if (all.some(isSize)) out.push('Tailles modifiées');
+  if (all.some(isAnim) || /@keyframes/.test(add)) out.push('Animation');
+  if (all.some(isLay)) out.push('Mise en page modifiée');
+  const fnNames = (v.names || []).filter(function(n){ return n.indexOf('fn:') === 0; });
+  if (/(^|\s)(async\s+)?function\s+\w+/.test(add)) out.push(fnNames.length > 1 ? 'Nouvelles fonctions' : 'Nouvelle fonction');
+  else if (fnNames.length && !out.length) out.push('Logique modifiée');
+  if (!out.length && />[^<>{}]*[^\s<>{}][^<>{}]*</.test(add)) out.push('Textes modifiés');
+  if (!out.length){
+    if (!d.added.length && !d.removed.length) out.push('Aucun changement');
+    else {
+      const seen = {};
+      (v.names || []).forEach(function(n){ const f = friendlyBlock(n); if (!seen[f] && out.length < 3){ seen[f] = 1; out.push(f); } });
+      if (!out.length) out.push('Code modifié');
+    }
+  }
+  noteCache.set(key, r);
+  return r;
+}
+/* Détail complet d'une étape (touche le message sous le titre) */
+function noteDetails(i){
+  const v = state.versions[i];
+  if (!v) return;
+  const r = noteList(i);
+  const close = function(){ bg.remove(); };
+  const rows = r.items.map(function(t){ return h('div', { class: 'opt' }, h('div', { class: 'ot' }, h('div', { class: 'ottl' }, t))); });
+  const stats = i === 0 ? kb(v.code.length) : '+' + r.plus + ' ligne' + (r.plus > 1 ? 's' : '') + ' · −' + r.minus + ' ligne' + (r.minus > 1 ? 's' : '');
+  const bg = h('div', { class: 'sheet-bg', onclick: function(e){ if (e.target === bg) close(); } },
+    h('div', { class: 'sheet' },
+      h('h3', {}, 'Étape ' + v.n),
+      rows,
+      h('div', { class: 'osub', style: 'margin-top:10px' }, stats),
+      (v.names && v.names.length) ? h('div', { class: 'osub' }, 'Blocs : ' + short(v.names.join(', '), 160)) : null,
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: close }, 'Fermer'))
+    )
+  );
+  document.body.append(bg);
+}
+/* Très bref message « ce que fait cette étape », sans jargon */
+function noteFor(i){
+  const items = noteList(i).items;
+  if (!items.length) return '';
+  let txt = items[0];
+  for (let k = 1; k < items.length && k < 3; k++){ if ((txt + ' · ' + items[k]).length <= 44) txt += ' · ' + items[k]; }
+  return short(txt, 44);
+}
+function paintProj(){
+  const v = lastVersion();
+  const p = $('#proj');
+  p.textContent = noteText || (v ? (titleOf(v.code) || 'Projet sans titre') + ' · étape ' + v.n : 'Colle ton code pour commencer');
+  p.classList.toggle('note', !!noteText);
+}
+function showNote(txt){
+  clearTimeout(noteTimer);
+  noteText = txt || '';
+  paintProj();
+  if (noteText){
+    vib(8);
+    noteTimer = setTimeout(function(){ noteText = ''; paintProj(); }, 4500);
+  }
+}
 /* Index de la version affichée (toutes les versions sont conservées) */
 function curIndex(){
   const n = state.versions.length;
@@ -717,8 +1020,12 @@ function curIndex(){
 }
 
 async function save(){
-  try{ await dbSet('state', state); }
-  catch(e){ toast('Sauvegarde locale impossible'); }
+  try{
+    const e = meta.list.find(function(p){ return p.id === meta.active; });
+    if (e){ const lv = lastVersion(); e.title = lv ? titleOf(lv.code) : ''; e.n = state.versions.length; e.time = Date.now(); }
+    await dbSet('p:' + meta.active, packProject(state));
+    await dbSet('meta', meta);
+  }catch(err){ toast('Sauvegarde locale impossible'); }
 }
 function loadSettings(){
   try{ const s = JSON.parse(localStorage.getItem('bridge_settings') || '{}'); settings = Object.assign(settings, s); }catch(e){}
@@ -822,6 +1129,7 @@ async function submitInitial(raw){
   await save();
   render();
   celebrate();
+  showNote(noteFor(0));
 }
 
 async function submitResponse(raw){
@@ -859,6 +1167,7 @@ async function submitResponse(raw){
   await save();
   render();
   celebrate();
+  showNote(noteFor(state.cur));
 }
 
 function celebrate(){
@@ -875,7 +1184,7 @@ async function restore(i){
   const last = curIndex();
   if (i === last){
     if (state.attempts.length){ state.attempts = []; await save(); render(); toast('Essais échoués effacés'); }
-    else toast('Tu es déjà sur cette version');
+    showNote(noteFor(i));
     return;
   }
   const v = state.versions[i];
@@ -887,6 +1196,7 @@ async function restore(i){
   softError = '';
   await save();
   render();
+  showNote(noteFor(i));
 }
 
 function download(){
@@ -938,9 +1248,25 @@ function activeText(){
 function doneItem(v, i){
   const last = i === curIndex();
   const btn = h('button', {
-    class: 'rc done' + (last ? ' cur' : ''), style: nodeStyle(i),
+    class: 'rc done' + (last ? ' cur' : '') + (v.star ? ' star' : ''), style: nodeStyle(i),
     title: last ? 'Version actuelle' : 'Revenir à l\'étape ' + v.n,
-    onclick: function(){ restore(i); }
+    onclick: function(){ if (btn._lp){ btn._lp = false; return; } restore(i); },
+    onpointerdown: function(){
+      btn._lp = false;
+      clearTimeout(btn._t);
+      btn._t = setTimeout(function(){
+        btn._lp = true;
+        v.star = !v.star;
+        btn.classList.toggle('star', !!v.star);
+        vib(20);
+        showNote(v.star ? 'Étape ' + v.n + ' marquée ★' : 'Marque retirée');
+        save();
+      }, 450);
+    },
+    onpointerup: function(){ clearTimeout(btn._t); },
+    onpointerleave: function(){ clearTimeout(btn._t); },
+    onpointercancel: function(){ clearTimeout(btn._t); },
+    oncontextmenu: function(e){ e.preventDefault(); }
   }, String(v.n));
   return h('div', { class: 'ritem' }, btn, h('div', { class: 'rl' + (last ? ' on' : '') }, v.kind === 'init' ? 'Départ' : 'Étape ' + v.n));
 }
@@ -1068,7 +1394,7 @@ function toggleFull(){
 
 function render(){
   const v = lastVersion();
-  $('#proj').textContent = v ? (titleOf(v.code) || 'Projet sans titre') + ' · étape ' + v.n : 'Colle ton code pour commencer';
+  paintProj();
   $('#bar').hidden = !v;
   document.body.classList.toggle('express', !!settings.express);
 
@@ -1109,13 +1435,114 @@ const OPTIONS = [
 ];
 
 async function resetProject(){
-  if (!state.versions.length){ toast('Rien à effacer'); return; }
-  const ok = await confirmSheet('Nouveau projet ?', 'Toutes les étapes et le code actuel seront effacés de ce téléphone.', 'Tout effacer', true);
-  if (!ok) return;
+  await newProject();
+}
+async function newProject(){
+  if (busy) return;
+  if (!state.versions.length){ toast('Ce projet est déjà vide'); return; }
+  await save();
+  const id = meta.next++;
+  meta.list.push({ id: id, title: '', time: Date.now(), n: 0 });
+  meta.active = id;
   state = { versions: [], attempts: [] };
-  softError = '';
+  softError = ''; noteText = ''; previewId = null;
   await save();
   render();
+  toast('Nouveau projet');
+}
+async function switchProject(id){
+  if (busy || id === meta.active) return;
+  await save();
+  meta.active = id;
+  await loadProject(id);
+  await dbSet('meta', meta);
+  render();
+}
+async function deleteProject(id){
+  const e = meta.list.find(function(p){ return p.id === id; });
+  if (!e) return;
+  const ok = await confirmSheet('Supprimer ce projet ?', '« ' + (e.title || 'Projet sans titre') + ' » et toutes ses étapes seront effacés de ce téléphone.', 'Supprimer', true);
+  if (!ok) return;
+  meta.list = meta.list.filter(function(p){ return p.id !== id; });
+  await dbSet('p:' + id, null);
+  if (!meta.list.length) meta.list.push({ id: meta.next++, title: '', time: Date.now(), n: 0 });
+  if (meta.active === id){
+    meta.active = meta.list[meta.list.length - 1].id;
+    await loadProject(meta.active);
+  }
+  await dbSet('meta', meta);
+  render();
+}
+/* Liste des projets (touche le logo) */
+function openProjects(){
+  const act = meta.list.find(function(p){ return p.id === meta.active; });
+  if (act){ const lv = lastVersion(); act.title = lv ? titleOf(lv.code) : ''; act.n = state.versions.length; }
+  const close = function(){ bg.remove(); };
+  const rows = meta.list.slice().reverse().map(function(p){
+    const on = p.id === meta.active, n = p.n || 0;
+    return h('div', { class: 'opt pj' + (on ? ' on' : ''), onclick: function(){ close(); switchProject(p.id); } },
+      h('div', { class: 'ot' },
+        h('div', { class: 'ottl' }, p.title || 'Projet sans titre'),
+        h('div', { class: 'osub' }, n + ' étape' + (n > 1 ? 's' : '') + (on ? ' · ouvert' : ''))),
+      h('button', { class: 'pjx', 'aria-label': 'Supprimer ce projet', onclick: function(e){
+        e.stopPropagation(); close(); deleteProject(p.id).then(openProjects);
+      } }, '×'));
+  });
+  const bg = h('div', { class: 'sheet-bg', onclick: function(e){ if (e.target === bg) close(); } },
+    h('div', { class: 'sheet' },
+      h('h3', {}, 'Projets'),
+      rows,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn ghost', onclick: function(){ close(); exportAll(); } }, 'Exporter'),
+        h('button', { class: 'btn ghost', onclick: function(){ close(); importFile(); } }, 'Importer')),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onclick: function(){ close(); newProject(); } }, 'Nouveau projet'))
+    )
+  );
+  document.body.append(bg);
+}
+/* Sauvegarde de tous les projets dans un seul fichier */
+async function exportAll(){
+  try{
+    await save();
+    const projects = [];
+    for (const p of meta.list){
+      const data = p.id === meta.active ? packProject(state) : await dbGet('p:' + p.id);
+      if (data && data.versions && data.versions.length) projects.push({ title: p.title || '', data: data });
+    }
+    if (!projects.length){ toast('Rien à exporter'); return; }
+    const blob = new Blob([JSON.stringify({ app: 'speed-code', v: 1, projects: projects })], { type: 'application/json' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: 'speed-code-' + new Date().toISOString().slice(0, 10) + '.json' });
+    document.body.append(a);
+    a.click();
+    setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+    toast(projects.length + ' projet' + (projects.length > 1 ? 's exportés' : ' exporté'));
+  }catch(e){ toast('Export impossible'); }
+}
+/* Restaure un fichier de sauvegarde : les projets sont ajoutés, rien n'est écrasé */
+function importFile(){
+  const inp = h('input', { type: 'file', accept: '.json,application/json' });
+  inp.onchange = async function(){
+    const f = inp.files && inp.files[0];
+    if (!f) return;
+    try{
+      const j = JSON.parse(await f.text());
+      const list = (j && j.app === 'speed-code' && Array.isArray(j.projects)) ? j.projects.filter(function(p){
+        return p && p.data && Array.isArray(p.data.versions) && p.data.versions.length;
+      }) : [];
+      if (!list.length){ toast('Fichier non reconnu'); return; }
+      await save();
+      for (const p of list){
+        const id = meta.next++;
+        await dbSet('p:' + id, p.data);
+        meta.list.push({ id: id, title: p.title || '', time: Date.now(), n: p.data.versions.length });
+      }
+      await dbSet('meta', meta);
+      toast(list.length + ' projet' + (list.length > 1 ? 's importés' : ' importé'));
+      openProjects();
+    }catch(e){ toast('Fichier illisible'); }
+  };
+  inp.click();
 }
 
 function openOptions(){
@@ -1160,14 +1587,18 @@ $('#bCopy').onclick = function(){ const v = lastVersion(); if (v) copyText(v.cod
 $('#bGear').onclick = openOptions;
 $('#bFull').onclick = toggleFull;
 $('#bReload').onclick = reloadPreview;
+$('.logo').onclick = openProjects;
+$('#proj').onclick = function(){
+  if (!lastVersion()) return;
+  if (noteText) noteDetails(curIndex()); else showNote(noteFor(curIndex()));
+};
 window.addEventListener('resize', fitSoon);
 if (window.ResizeObserver) new ResizeObserver(fitSoon).observe($('.stage'));
 
 (async function init(){
   loadSettings();
   try{
-    const s = await dbGet('state');
-    if (s && Array.isArray(s.versions)) state = { versions: s.versions, attempts: s.attempts || [], cur: s.cur };
+    await loadAll();
   }catch(e){
     toast('Stockage local indisponible : rien ne sera sauvegardé');
   }
