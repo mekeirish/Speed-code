@@ -3,7 +3,7 @@
   "short_name": "Speed-code",
   "start_url": "./",
   "scope": "./",
-  "display": "fullscreen",
+  "display": "standalone",
   "background_color": "#2c2b30",
   "theme_color": "#2c2b30",
   "icons": [
@@ -22,9 +22,5 @@
   ],
   "description": "speed bridge bcode",
   "id": "./",
-  "lang": "en",
-  "display_override": [
-    "fullscreen",
-    "standalone"
-  ]
+  "lang": "en"
 }

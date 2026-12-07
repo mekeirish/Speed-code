@@ -1,5 +1,5 @@
 const PREFIX="Speed-code-";
-const CACHE="Speed-code-v1796683373569";
+const CACHE="Speed-code-v1796684101165";
 const ASSETS=['./','./index.html','./manifest.json','./icon.png','./icon-192.png'];
 self.addEventListener('install',e=>{
 self.skipWaiting();
