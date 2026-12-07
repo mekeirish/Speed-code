@@ -107,6 +107,14 @@ h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;
 }
 .chip:active{transform:scale(.96)}
 .chip.red{border-color:var(--err);color:#ffb4b8;background:rgba(229,72,77,.16);box-shadow:0 0 0 3px rgba(229,72,77,.14)}
+/* ---------- Mode Express : le strict nécessaire ---------- */
+.express .rl{display:none}
+.express .ribbon{padding:8px 16px 2px}
+.express .info{min-height:0;padding:2px 16px 4px}
+.express .info:empty{display:none}
+.express .isub{margin-top:0;-webkit-line-clamp:1}
+.express .chips{margin-top:2px}
+.express .empty{font-size:0}
 
 /* ---------- Écran d'aperçu ---------- */
 .stage{flex:1 1 0;min-height:0;padding:6px 12px 10px;display:flex;align-items:center;justify-content:center}
@@ -697,7 +705,7 @@ async function dbSet(k, v){
    ===================================================================== */
 
 let state = { versions: [], attempts: [] };
-let settings = { runtimeTest: true, pasteOnTap: true };
+let settings = { runtimeTest: true, pasteOnTap: true, express: false };
 let busy = false, busyMsg = '', softError = '', lastRemoved = null;
 
 function lastVersion(){ return state.versions[curIndex()]; }
@@ -974,11 +982,15 @@ function renderInfo(){
   const box = $('#info');
   box.textContent = '';
   const t = activeText();
-  box.append(h('div', { class: 'itl' }, t.title));
-  box.append(h('div', { class: 'isub' + ((t.failed || softError) ? ' bad' : '') }, t.sub));
+  if (!settings.express){
+    box.append(h('div', { class: 'itl' }, t.title));
+    box.append(h('div', { class: 'isub' + ((t.failed || softError) ? ' bad' : '') }, t.sub));
+  } else if (t.failed || softError){
+    box.append(h('div', { class: 'isub bad' }, t.sub));
+  }
 
   const v = lastVersion();
-  if (v && !busy){
+  if (v && !busy && !settings.express){
     let last;
     if (v.kind === 'init') last = '✓ Étape 1 : ' + v.blocks + ' bloc' + (v.blocks > 1 ? 's' : '') + ' · ' + kb(v.code.length) + (v.marked ? ' · balisage auto' : '');
     else last = '✓ Étape ' + v.n + ' : ' + v.summary + (v.names.length ? ' — ' + v.names.slice(0, 3).join(', ') + (v.names.length > 3 ? '…' : '') : '');
@@ -1058,6 +1070,7 @@ function render(){
   const v = lastVersion();
   $('#proj').textContent = v ? (titleOf(v.code) || 'Projet sans titre') + ' · étape ' + v.n : 'Colle ton code pour commencer';
   $('#bar').hidden = !v;
+  document.body.classList.toggle('express', !!settings.express);
 
   const rib = $('#ribbon');
   const keep = rib.scrollLeft;
@@ -1087,6 +1100,8 @@ function render(){
    ===================================================================== */
 
 const OPTIONS = [
+  { key: 'express', title: 'Express',
+    desc: 'Masque les textes explicatifs : seuls les ronds, les boutons utiles et les erreurs restent affichés, pour gagner de la place.' },
   { key: 'pasteOnTap', title: 'Coller au clic',
     desc: 'Touche le rond actif : le presse-papiers est collé directement. Désactivé : une zone de texte s\'ouvre pour coller à la main.' },
   { key: 'runtimeTest', title: 'Test d\'exécution automatique',
