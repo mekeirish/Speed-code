@@ -458,7 +458,11 @@ function indexBlocks(lines){
       const top = stack[stack.length - 1];
       if (!top){ errors.push('#FIN:' + m[1] + ' (ligne ' + (i + 1) + ') sans #BLOC correspondant'); return; }
       stack.pop();
-      if (top.name !== m[1]){ errors.push('#FIN:' + m[1] + ' (ligne ' + (i + 1) + ') ne correspond pas à #BLOC:' + top.name + ' (ligne ' + (top.start + 1) + ')'); return; }
+      if (top.name !== m[1]){
+        errors.push('#FIN:' + m[1] + ' (ligne ' + (i + 1) + ') ne correspond pas à #BLOC:' + top.name + ' (ligne ' + (top.start + 1) + ')'
+          + ' — ligne ' + (top.start + 1) + ' : « ' + short(lines[top.start].trim(), 70) + ' » ; ligne ' + (i + 1) + ' : « ' + short(ln.trim(), 70) + ' »');
+        return;
+      }
       top.end = i;
       if (map[top.name]) errors.push('Bloc "' + top.name + '" en double (ligne ' + (top.start + 1) + ')');
       else { map[top.name] = top; list.push(top); }
@@ -467,6 +471,19 @@ function indexBlocks(lines){
   stack.forEach(function(b){ errors.push('Bloc "' + b.name + '" (ligne ' + (b.start + 1) + ') jamais fermé (#FIN manquant)'); });
   list.sort(function(a, b){ return a.start - b.start; });
   return { map, list, errors };
+}
+/* Si un marqueur est écrit sur la même ligne que du code (ex. « .a{} #BLOC … »), on le remet sur sa propre ligne */
+function normalizeMarkers(code){
+  const mk = new RegExp('(\\/\\*\\s*#(?:BLOC|FIN):\\S+?\\s*\\*\\/|<\\!--\\s*#(?:BLOC|FIN):\\S+?\\s*-->)');
+  const out = [];
+  code.split('\n').forEach(function(line){
+    if (!mk.test(line) || RE_OPEN.test(line) || RE_CLOSE.test(line)){ out.push(line); return; }
+    const ind = /^\s*/.exec(line)[0];
+    line.split(mk).forEach(function(part){
+      if (part.trim()) out.push(ind + part.trim());
+    });
+  });
+  return out.join('\n');
 }
 
 /* Balisage automatique simple : CSS, scripts, interface */
@@ -1496,7 +1513,7 @@ function setBusy(b, msg){
 async function submitInitial(raw){
   const p = prepareInitial(raw);
   if (p.errs.length){ softError = p.errs[0]; vib([30, 40, 30]); render(); return; }
-  let code = p.code, marked = false;
+  let code = normalizeMarkers(p.code), marked = false;
   let ib = indexBlocks(code.split('\n'));
   if (ib.errors.length){ softError = 'Marqueurs de blocs cassés : ' + ib.errors[0]; vib([30, 40, 30]); render(); return; }
   if (!ib.list.length){
