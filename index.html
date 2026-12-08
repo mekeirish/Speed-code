@@ -804,7 +804,8 @@ function buildBlocksMessage(v, sc, blocks){
 function askBlocks(){
   const v = lastVersion();
   if (!v) return;
-  copyText(buildIndexPrompt(v.code), 'Index copié — ajoute ta demande à la fin');
+  if (!scanBlocks(v.code).list.length){ toast('Ce code n\'a pas de blocs'); return; }
+  copyText(buildIndexPrompt(v.code), 'Demande copiée — colle-la à l\'IA et écris ce que tu veux changer');
 }
 /* Lit la réponse de l'IA (liste de blocs) et copie ces blocs prêts à lui renvoyer */
 async function sendBlocks(){
@@ -1868,66 +1869,28 @@ function openIdea(){
   );
   document.body.append(bg);
 }
-/* Rond ✎ après le lancement : écran « Ma modification » (demande + choix tout le code / blocs) */
+/* Rond ✎ après le lancement : deux boutons, « Demande » (copie la liste des blocs pour l'IA) et « Réponse » (lit les blocs que l'IA réclame et copie leur code) */
 function openChange(){
   const v = lastVersion();
   if (!v){ openIdea(); return; }
-  const hasBlocks = scanBlocks(v.code).list.length > 0;
-  const tok = function(s){ return (Math.max(1, Math.round(s.length / 3.5 / 100)) * 100).toLocaleString('fr-FR'); };
-  let mode = 'full';
-  try{ if (localStorage.getItem('bridge_change_mode') === 'blocks') mode = 'blocks'; }catch(e){}
-  if (!hasBlocks) mode = 'full';
   const close = function(){ bg.remove(); };
-  const demand = h('textarea', { rows: '4', style: 'font-family:inherit;font-size:15px', placeholder: 'Ex. : ajoute un bouton rouge « Supprimer » sur chaque carte' });
-  demand.value = openChange.draft || '';
-  demand.oninput = function(){ openChange.draft = demand.value; };
-  const mk = function(key, title, sub, off){
+  const card = function(title, sub, action){
     const b = h('button', { class: 'md-c', type: 'button' }, h('b', {}, title), h('span', {}, sub));
-    b.dataset.k = key;
-    if (off) b.classList.add('off');
-    b.onclick = function(){
-      mode = key;
-      try{ localStorage.setItem('bridge_change_mode', key); }catch(e){}
-      paint();
-    };
+    b.onclick = function(){ close(); action(); };
     return b;
-  };
-  const cFull = mk('full', 'Tout le code', 'Simple et sûr · ≈ ' + tok(buildAskPrompt(v.code)) + ' jetons');
-  const cBlocks = mk('blocks', 'Seulement des blocs', hasBlocks ? 'Économique · ≈ ' + tok(buildIndexPrompt(v.code)) + ' jetons' : 'Ce code n\'a pas de blocs', !hasBlocks);
-  const recv = h('button', { class: 'btn ghost', style: 'flex:none;width:100%;margin-top:10px', onclick: function(){ close(); sendBlocks(); } }, 'Envoyer les blocs demandés par l\'IA');
-  const hint = h('p', { class: 'mut', style: 'margin:8px 0 0;font-size:12.5px' });
-  const paint = function(){
-    cFull.classList.toggle('on', mode === 'full');
-    cBlocks.classList.toggle('on', mode === 'blocks');
-    recv.hidden = mode !== 'blocks';
-    hint.textContent = mode === 'blocks'
-      ? 'L\'IA reçoit seulement la liste des blocs et te répond par les noms qu\'elle veut voir. Reviens alors ici et touche « Envoyer les blocs demandés ».'
-      : 'L\'IA reçoit tout le code de l\'étape ' + v.n + ' et répond directement avec les blocs modifiés.';
   };
   const bg = h('div', { class: 'sheet-bg', onclick: function(e){ if (e.target === bg) close(); } },
     h('div', { class: 'sheet' },
-      h('h3', {}, 'Ma modification'),
-      h('p', { class: 'mut' }, 'À partir de l\'étape ' + v.n + ' · écris ce que tu veux changer, copie, puis colle à ton IA.'),
-      demand,
-      h('div', { class: 'fm-l' }, 'Ce que l\'IA reçoit'),
-      h('div', { class: 'md' }, cFull, cBlocks),
-      hint,
-      recv,
+      h('h3', {}, 'Modifier mon projet'),
+      h('p', { class: 'mut' }, 'À partir de l\'étape ' + v.n + '. 1) Demande : copie, colle à l\'IA et dis-lui ce que tu veux changer. 2) Quand elle te répond par des noms de blocs, touche Réponse : les blocs sont copiés, colle-les-lui.'),
+      h('div', { class: 'md' },
+        card('Demande', 'Copie la liste des blocs', askBlocks),
+        card('Réponse', 'Copie les blocs demandés', sendBlocks)),
       h('div', { class: 'row' },
-        h('button', { class: 'btn ghost', onclick: close }, 'Annuler'),
-        h('button', { class: 'btn', onclick: function(){
-          const ask = demand.value.trim();
-          const text = (mode === 'blocks' ? buildIndexPrompt(v.code) : buildAskPrompt(v.code)) + ask;
-          openChange.draft = '';
-          close();
-          copyText(text, mode === 'blocks'
-            ? 'Index + demande copiés — l\'IA te répondra par des noms de blocs'
-            : (ask ? 'Demande + code copiés — colle-les à ton IA' : 'Code copié — ajoute ta demande à la fin'));
-        } }, 'Copier la demande')),
+        h('button', { class: 'btn ghost', onclick: close }, 'Fermer')),
       h('button', { class: 'lnk', type: 'button', onclick: function(){ close(); openIdea(); } }, 'Revoir mon idée de départ')
     )
   );
-  paint();
   document.body.append(bg);
 }
 
