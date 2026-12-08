@@ -52,10 +52,13 @@ h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;
 /* ---------- Ruban d'étapes ---------- */
 .ribbon{
   flex:0 0 auto;display:flex;align-items:flex-start;overflow-x:auto;overflow-y:hidden;
-  padding:16px 16px 8px;scrollbar-width:none;-webkit-overflow-scrolling:touch;
+  padding:16px 16px 8px;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
   -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 14px),transparent 100%);
   mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 14px),transparent 100%);
 }
+@media (hover:hover){.ribbon{cursor:grab}}
+.ribbon.drag{cursor:grabbing;-webkit-user-select:none;user-select:none}
+.ribbon.drag .rc{pointer-events:none}
 .ribbon::-webkit-scrollbar{display:none}
 .ritem{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;width:68px}
 .ritem.new{animation:pop .45s cubic-bezier(.2,1.4,.4,1)}
@@ -151,7 +154,8 @@ h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;
 .empty b{display:block;margin-bottom:8px;color:var(--line2)}
 .empty[hidden]{display:none}
 .phone.full{position:fixed;inset:0;z-index:40;border-radius:0;border:0}
-.phone.full .screen{flex:1 1 auto;width:auto!important;height:auto!important}
+.phone.full:not(.pc) .screen{flex:1 1 auto;width:auto!important;height:auto!important}
+.phone.full.pc{inset:0;margin:auto;width:fit-content;height:fit-content;border-radius:22px;border:1px solid var(--line2);box-shadow:0 0 0 100vmax rgba(8,8,10,.92)}
 .phone.full .sbar{padding-top:calc(6px + env(safe-area-inset-top))}
 
 /* ---------- Barre du bas ---------- */
@@ -551,6 +555,122 @@ function buildAskPrompt(code){
     'MA DEMANDE :',
     ''
   ].join('\n');
+}
+const JO = '/' + '*', JC = '*' + '/';
+/* Repère tous les blocs d'un code, imbriqués ou non */
+function scanBlocks(code){
+  const lines = code.split('\n'), stack = [], list = [];
+  lines.forEach(function(ln, i){
+    let m;
+    if ((m = RE_OPEN.exec(ln))) stack.push({ name: m[1], start: i, depth: stack.length });
+    else if ((m = RE_CLOSE.exec(ln))){
+      for (let k = stack.length - 1; k >= 0; k--){
+        if (stack[k].name === m[1]){ const b = stack.splice(k)[0]; b.end = i; list.push(b); break; }
+      }
+    }
+  });
+  list.sort(function(a, b){ return a.start - b.start; });
+  return { lines: lines, list: list };
+}
+/* Fonctions déclarées dans un bloc (pour la mention « contient ») */
+function blockHas(lines, b){
+  const out = [], seen = {};
+  const re = /^\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)|^\s*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)/;
+  for (let i = b.start + 1; i < b.end && out.length < 6; i++){
+    const m = re.exec(lines[i]);
+    const n = m && (m[1] || m[2]);
+    if (n && !seen[n]){ seen[n] = 1; out.push(n); }
+  }
+  return out;
+}
+/* Index des blocs : un nom par ligne (décalé selon l'imbrication), avec ce qu'ils contiennent */
+function buildIndex(sc){
+  return sc.list.map(function(b){
+    const has = /^(fn|css|html|method|class):/.test(b.name) ? [] : blockHas(sc.lines, b);
+    return '  '.repeat(b.depth) + b.name + ' (' + (b.end - b.start + 1) + ' l.)' + (has.length ? ' — contient : ' + has.join(', ') : '');
+  }).join('\n');
+}
+/* Demande « légère » : règles + index des blocs, sans le code entier */
+function buildIndexPrompt(code){
+  return [
+    'MÉTHODE PAR BLOCS — règles pour ta réponse',
+    '',
+    '- Le code est découpé en blocs délimités par des marqueurs : ' + JO + '#BLOC:nom' + JC + ' … ' + JO + '#FIN:nom' + JC + ' (JS/CSS) ou ' + OC + '#BLOC:nom' + CC + ' … ' + OC + '#FIN:nom' + CC + ' (HTML). Les blocs peuvent être imbriqués.',
+    '- Réponds UNIQUEMENT avec les blocs modifiés ou ajoutés, COMPLETS (marqueurs inclus), dans UN SEUL bloc de code de 4 backticks. Jamais plusieurs blocs de code.',
+    '- Ne renvoie jamais le fichier entier.',
+    '- Nouveau bloc : écris une ligne #APRES:nom_existant (ou #AVANT:nom_existant) juste avant lui. N\'utilise #APRES / #AVANT que pour un bloc qui n\'existe pas encore.',
+    '- Supprimer un bloc : une ligne #SUPPRIMER:nom.',
+    '- Ne renomme jamais un bloc existant. Ne change rien d\'autre que ce que je demande, pas de refactoring.',
+    '- Pour demander un bloc, donne son NOM EXACT de l\'index (jamais un nom de fonction seul). Ne modifie jamais un bloc que je ne t\'ai pas envoyé.',
+    '',
+    'INDEX DES BLOCS (je ne t\'envoie pas tout le code, seulement les noms) :',
+    FENCE,
+    buildIndex(scanBlocks(code)),
+    FENCE,
+    '',
+    'Si tu as besoin du code de certains blocs pour répondre, réponds UNIQUEMENT par leurs noms exacts, un par ligne, sans rien d\'autre : je te les renverrai. Sinon, réponds directement avec les blocs modifiés ou ajoutés.',
+    '',
+    'MA DEMANDE :',
+    ''
+  ].join('\n');
+}
+/* Blocs cités dans la réponse de l'IA (noms exacts ; à défaut, noms de fonctions) */
+function findBlockNames(text, sc){
+  const hit = {};
+  sc.list.slice().sort(function(a, b){ return b.name.length - a.name.length; }).forEach(function(b){
+    let from = 0, at;
+    while ((at = text.indexOf(b.name, from)) !== -1){
+      from = at + b.name.length;
+      const before = at ? text.charAt(at - 1) : ' ', after = text.charAt(from) || ' ', next = text.charAt(from + 1) || ' ';
+      if (/[\w:.\-#]/.test(before)) continue;
+      if (/[\w:\-#]/.test(after) || (after === '.' && /\S/.test(next))) continue;
+      hit[b.name] = 1;
+      break;
+    }
+  });
+  let found = sc.list.filter(function(b){ return hit[b.name]; });
+  if (!found.length){
+    found = sc.list.filter(function(b){
+      return blockHas(sc.lines, b).some(function(n){ return n.length > 3 && new RegExp('(^|[^\\w$])' + n.replace(/\$/g, '\\$') + '($|[^\\w$])').test(text); });
+    });
+  }
+  const out = [];
+  let maxEnd = -1;
+  found.sort(function(a, b){ return a.start - b.start || b.end - a.end; }).forEach(function(b){
+    if (b.end <= maxEnd) return;
+    out.push(b);
+    maxEnd = b.end;
+  });
+  return out;
+}
+function buildBlocksMessage(v, sc, blocks){
+  const code = blocks.map(function(b){ return sc.lines.slice(b.start, b.end + 1).join('\n'); }).join('\n\n');
+  return [
+    'BLOCS DEMANDÉS (code actuel, étape ' + v.n + ') :',
+    FENCE + 'html',
+    code,
+    FENCE,
+    '',
+    'Applique ma demande et renvoie UNIQUEMENT les blocs modifiés ou ajoutés, COMPLETS, dans UN SEUL bloc de code de 4 backticks. Si tu as besoin d\'autres blocs, redemande-les par leur nom exact.'
+  ].join('\n');
+}
+function askBlocks(){
+  const v = lastVersion();
+  if (!v) return;
+  copyText(buildIndexPrompt(v.code), 'Index copié — ajoute ta demande à la fin');
+}
+/* Lit la réponse de l'IA (liste de blocs) et copie ces blocs prêts à lui renvoyer */
+async function sendBlocks(){
+  const v = lastVersion();
+  if (!v) return;
+  const reply = settings.pasteOnTap ? await readClip() : await pasteSheet('Colle la réponse de l\'IA (les noms de blocs demandés), puis valide.');
+  if (!reply) return;
+  const sc = scanBlocks(v.code);
+  if (!sc.list.length){ toast('Ce code n\'a pas de blocs'); return; }
+  const blocks = findBlockNames(reply, sc);
+  if (!blocks.length){ toast('Aucun nom de bloc reconnu dans la réponse'); return; }
+  const names = blocks.map(function(b){ return b.name; });
+  copyText(buildBlocksMessage(v, sc, blocks), plural(blocks.length, 'bloc') + (blocks.length > 1 ? ' copiés' : ' copié') + ' : ' + short(names.join(', '), 60));
 }
 
 /* ======================= fin du moteur ======================= */
@@ -1326,6 +1446,8 @@ function renderInfo(){
 
   if (v && !busy){
     const chips = h('div', { class: 'chips' });
+    chips.append(h('button', { class: 'chip', onclick: askBlocks }, 'Demander des blocs'));
+    chips.append(h('button', { class: 'chip', onclick: sendBlocks }, 'Envoyer les blocs demandés'));
     chips.append(h('button', { class: 'chip', onclick: function(){
       copyText(buildAskPrompt(lastVersion().code), 'Demande + code copiés — ajoute ta demande à la fin');
     } }, 'Copier la demande pour l\'IA'));
@@ -1359,11 +1481,29 @@ function reloadPreview(){
   f.srcdoc = '';
   requestAnimationFrame(function(){ f.srcdoc = v.code; });
 }
+/* Taille du téléphone simulé sur ordinateur */
+const PHONE_W = 390, PHONE_H = 844;
+/* Sur téléphone : l'écran réel. Sur ordinateur : toujours un téléphone de taille fixe */
+function previewBox(){
+  const pc = !(window.matchMedia('(pointer:coarse)').matches || window.innerWidth <= 520);
+  return { pc: pc, W: pc ? PHONE_W : window.innerWidth, H: pc ? PHONE_H : window.innerHeight };
+}
 /* Aperçu proportionnel à l'écran du téléphone */
 function fitPreview(){
   const sc = $('.screen');
   const f = $('#pf');
   if ($('#phone').classList.contains('full')){
+    const b = previewBox();
+    $('#phone').classList.toggle('pc', b.pc);
+    if (b.pc){
+      const s = Math.max(0.05, Math.min(window.innerWidth / b.W, (window.innerHeight - $('.sbar').offsetHeight - 4) / b.H, 1));
+      sc.style.width = Math.floor(b.W * s) + 'px';
+      sc.style.height = Math.floor(b.H * s) + 'px';
+      f.style.width = b.W + 'px';
+      f.style.height = b.H + 'px';
+      f.style.transform = 'scale(' + s + ')';
+      return;
+    }
     sc.style.width = '';
     sc.style.height = '';
     f.style.width = '100%';
@@ -1373,10 +1513,11 @@ function fitPreview(){
   }
   const st = $('.stage');
   const cs = getComputedStyle(st);
-  const W = window.innerWidth, H = window.innerHeight;
+  $('#phone').classList.remove('pc');
+  const b = previewBox(), W = b.W, H = b.H;
   const aw = st.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 2;
   const ah = st.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - $('.sbar').offsetHeight - 2;
-  const s = Math.max(0.05, Math.min(aw / W, ah / H));
+  const s = Math.max(0.05, Math.min(aw / W, ah / H, b.pc ? 1 : Infinity));
   sc.style.width = Math.floor(W * s) + 'px';
   sc.style.height = Math.floor(H * s) + 'px';
   f.style.width = W + 'px';
@@ -1592,6 +1733,37 @@ $('#proj').onclick = function(){
   if (!lastVersion()) return;
   if (noteText) noteDetails(curIndex()); else showNote(noteFor(curIndex()));
 };
+/* Ruban sur ordinateur : molette et glisser à la souris */
+const rb = $('#ribbon');
+let rbDrag = null, rbMoved = false;
+rb.addEventListener('wheel', function(e){
+  const d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+  if (!d) return;
+  rb.scrollLeft += e.deltaMode === 1 ? d * 16 : d;
+  e.preventDefault();
+}, { passive: false });
+rb.addEventListener('pointerdown', function(e){
+  rbMoved = false;
+  if (e.pointerType === 'mouse' && e.button === 0) rbDrag = { x: e.clientX, left: rb.scrollLeft };
+});
+window.addEventListener('pointermove', function(e){
+  if (!rbDrag) return;
+  const dx = e.clientX - rbDrag.x;
+  if (!rbMoved && Math.abs(dx) < 5) return;
+  if (!rbMoved){
+    rbMoved = true;
+    rb.classList.add('drag');
+    [].forEach.call(rb.querySelectorAll('.rc'), function(b){ clearTimeout(b._t); });
+  }
+  rb.scrollLeft = rbDrag.left - dx;
+});
+window.addEventListener('pointerup', function(){
+  rbDrag = null;
+  rb.classList.remove('drag');
+});
+rb.addEventListener('click', function(e){
+  if (rbMoved){ e.stopPropagation(); e.preventDefault(); rbMoved = false; }
+}, true);
 window.addEventListener('resize', fitSoon);
 if (window.ResizeObserver) new ResizeObserver(fitSoon).observe($('.stage'));
 
