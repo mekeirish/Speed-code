@@ -118,6 +118,32 @@ h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;
 }
 .chip:active{transform:scale(.96)}
 .chip.red{border-color:var(--err);color:#ffb4b8;background:rgba(229,72,77,.16);box-shadow:0 0 0 3px rgba(229,72,77,.14)}
+/* ---------- Formulaire « Idée » ---------- */
+.fm-l{margin:14px 0 6px;font-size:11.5px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
+.fm-in{
+  width:100%;background:#111113;color:var(--txt);border:1px solid var(--line2);border-radius:12px;
+  padding:11px 12px;font-size:15px;font-family:inherit;
+}
+.fm-g{display:flex;flex-wrap:wrap;gap:8px}
+.fm-gs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.fm-c{
+  border:1.5px solid var(--line2);background:var(--card2);color:var(--txt);border-radius:999px;
+  padding:8px 13px;font-size:13px;font-weight:600;cursor:pointer;
+}
+.fm-c.on{border-color:var(--acc);background:rgba(168,184,208,.16);color:#fff}
+.fm-s{
+  display:flex;flex-direction:column;align-items:stretch;gap:5px;padding:6px;border-radius:12px;
+  border:1.5px solid var(--line2);background:var(--card2);color:var(--txt);font-size:11.5px;font-weight:600;cursor:pointer;
+}
+.fm-s.on{border-color:var(--acc);box-shadow:0 0 0 2px rgba(168,184,208,.25)}
+.fm-sw{height:50px;border-radius:8px;display:grid;place-items:center;overflow:hidden}
+.fm-d{width:32px;height:32px;border-radius:50%;border:2px solid var(--line2);background:var(--card2);color:var(--mut);font-size:11px;font-weight:700;cursor:pointer}
+.fm-d.on{outline:2px solid var(--acc);outline-offset:2px}
+.fm-act{
+  position:sticky;bottom:calc(-18px - env(safe-area-inset-bottom));display:flex;gap:10px;
+  margin:14px -18px calc(-18px - env(safe-area-inset-bottom));padding:12px 18px calc(14px + env(safe-area-inset-bottom));
+  background:#1a1a1d;border-top:1px solid var(--line);
+}
 /* ---------- Mode Express : le strict nécessaire ---------- */
 .express .rl{display:none}
 .express .ribbon{padding:16px 16px 14px}
@@ -1120,7 +1146,8 @@ function noteFor(i){
 function paintProj(){
   const v = lastVersion();
   const p = $('#proj');
-  p.textContent = noteText || (v ? (titleOf(v.code) || 'Projet sans titre') + ' · étape ' + v.n : 'Colle ton code pour commencer');
+  const nm = v ? '' : ideaGet().name;
+  p.textContent = noteText || (v ? (titleOf(v.code) || 'Projet sans titre') + ' · étape ' + v.n : (nm ? nm + ' · colle le code reçu' : 'Colle ton code pour commencer'));
   p.classList.toggle('note', !!noteText);
 }
 function showNote(txt){
@@ -1405,10 +1432,169 @@ const STARTER_PROMPT = [
 ].join("\n");
 function ideaItem(){
   const btn = h('button', {
-    class: 'rc idea', title: 'Copier le prompt de départ pour l\'IA',
-    onclick: function(){ copyText(STARTER_PROMPT, 'Prompt copié — colle-le à l\'IA et réponds à ses questions'); }
+    class: 'rc idea', title: 'Préparer ma demande pour l\'IA',
+    onclick: openIdea
   }, '✎');
   return h('div', { class: 'ritem' }, btn, h('div', { class: 'rl' }, 'Idée'));
+}
+/* Types de projet : [clé, nom, phrase pour l'IA, consigne propre au type] */
+const IDEA_TYPES = [
+  { k: 'site', l: 'Site web', p: 'un site web', h: 'Site responsive : pensé d\'abord pour téléphone, puis adapté aux grands écrans ; navigation claire, sections bien séparées, balises meta title et description.' },
+  { k: 'app', l: 'Application mobile', p: 'une application mobile (PWA)', h: 'Application mobile : plein écran, pensée au pouce (boutons d\'au moins 44 px, navigation en bas s\'il y a plusieurs écrans), balises meta viewport et theme-color, zones sûres (safe-area).' },
+  { k: 'game', l: 'Jeu', p: 'un jeu', h: 'Jeu : commandes tactiles simples, boucle de jeu fluide (requestAnimationFrame), score et meilleur score gardés dans le téléphone, boutons pause et rejouer.' },
+  { k: 'tool', l: 'Outil', p: 'un outil pratique (calculatrice, convertisseur, générateur…)', h: 'Outil : un seul écran clair, résultat immédiat, bouton pour copier le résultat et bouton pour tout réinitialiser.' },
+  { k: 'dash', l: 'Tableau de bord', p: 'un tableau de bord', h: 'Tableau de bord : cartes de chiffres clés et graphiques simples dessinés sans bibliothèque (SVG ou canvas), avec des données d\'exemple.' },
+  { k: 'sale', l: 'Page de vente', p: 'une page de vente', h: 'Page de vente : accroche forte, bénéfices, preuve sociale, tarifs, questions fréquentes et bouton d\'action bien visible.' }
+];
+/* Styles visuels : l = nom, p = description pour l'IA, box / in = petit exemple dessiné */
+const IDEA_STYLES = [
+  { k: 'libre', l: 'Au choix', t: '?', p: 'au choix, moderne et soigné',
+    box: 'background:#212125;color:#8c8c96', in: 'font-weight:700;font-size:20px' },
+  { k: 'neumo', l: 'Neumorphisme', p: 'surfaces douces de la même couleur que le fond, relief créé par une ombre claire et une ombre sombre, coins très arrondis, contrastes faibles',
+    box: 'background:#2b2d34', in: 'width:36px;height:22px;border-radius:11px;background:#2b2d34;box-shadow:4px 4px 8px #1c1d22,-4px -4px 8px #3a3d47' },
+  { k: 'skeuo', l: 'Skeuomorphisme', p: 'objets réalistes : dégradés, biseaux, reflets, textures légères et ombres portées marquées (boutons qui ressemblent à de vrais boutons)',
+    box: 'background:#3a3a3e', in: 'width:36px;height:22px;border-radius:6px;background:linear-gradient(#f4f4f6,#a9acb4);box-shadow:0 2px 3px rgba(0,0,0,.6),inset 0 1px 0 #fff;border:1px solid #6d7078' },
+  { k: 'glass', l: 'Verre', p: 'glassmorphisme : cartes translucides et floues (backdrop-filter) sur un fond dégradé coloré, bords fins et clairs',
+    box: 'background:linear-gradient(135deg,#6a5cff,#ff6ab0)', in: 'width:38px;height:24px;border-radius:8px;background:rgba(255,255,255,.22);border:1px solid rgba(255,255,255,.5)' },
+  { k: 'mini', l: 'Minimaliste', p: 'beaucoup d\'espace, fond clair, une seule couleur d\'accent, typographie nette et traits fins',
+    box: 'background:#f7f7f5', in: 'width:34px;height:2px;background:#1a1a1a;box-shadow:0 7px 0 #c4c4c0,0 -7px 0 #c4c4c0' },
+  { k: 'dark', l: 'Sombre pro', p: 'fond gris très foncé, cartes légèrement plus claires, accent discret, ambiance d\'outil professionnel',
+    box: 'background:#121214', in: 'width:38px;height:22px;border-radius:5px;background:#1a1a1d;border:1px solid #2a2a2f;box-shadow:inset 3px 0 0 #a8b8d0' },
+  { k: 'neon', l: 'Néon', p: 'fond noir, lueurs néon (box-shadow et text-shadow), couleurs vives cyan et magenta, ambiance cyberpunk',
+    box: 'background:#07060d', in: 'width:36px;height:22px;border-radius:6px;border:2px solid #22e6ff;box-shadow:0 0 8px #22e6ff,inset 0 0 6px #ff2bd6' },
+  { k: 'brut', l: 'Brutaliste', p: 'bordures noires épaisses, ombres dures décalées, aplats de couleurs franches, typographie lourde',
+    box: 'background:#ffe14d', in: 'width:34px;height:20px;background:#fff;border:3px solid #000;box-shadow:4px 4px 0 #000' },
+  { k: 'flat', l: 'Flat coloré', p: 'aplats de couleurs vives, formes rondes, ambiance ludique, animations douces',
+    box: 'background:#4f8cff', in: 'width:18px;height:18px;border-radius:50%;background:#ffd23f;box-shadow:16px 4px 0 #ff5d8f,-16px 4px 0 #3ddc97' }
+];
+const IDEA_COLORS = [
+  { k: 'libre', l: 'Au choix', c: '' },
+  { k: 'bleu', l: 'Bleu', c: '#4f8cff' }, { k: 'violet', l: 'Violet', c: '#8b5cf6' },
+  { k: 'vert', l: 'Vert', c: '#22c55e' }, { k: 'orange', l: 'Orange', c: '#f59e0b' },
+  { k: 'rouge', l: 'Rouge', c: '#ef4444' }, { k: 'rose', l: 'Rose', c: '#ec4899' },
+  { k: 'turquoise', l: 'Turquoise', c: '#14b8a6' }
+];
+const IDEA_NEEDS = [
+  { k: 'pwa', l: 'Installable', p: 'installable sur le téléphone (prévois les balises utiles ; le manifest et le service worker seront ajoutés ensuite par un outil : ne les écris pas)' },
+  { k: 'local', l: 'Sauvegarde locale', p: 'données gardées sur le téléphone (localStorage ou IndexedDB)' },
+  { k: 'firebase', l: 'Comptes (Firebase)', p: 'comptes et données en ligne avec Firebase (laisse la configuration à remplir par moi)' },
+  { k: 'notif', l: 'Notifications', p: 'notifications' },
+  { k: 'offline', l: 'Hors-ligne', p: 'fonctionne sans connexion' }
+];
+/* Choix du formulaire « Idée », gardés par projet sur le téléphone */
+function ideaGet(){
+  let f = {};
+  try{ f = JSON.parse(localStorage.getItem('bridge_idea_' + meta.active) || '{}') || {}; }catch(e){}
+  return {
+    name: f.name || '', type: f.type || 'app', style: f.style || 'libre', color: f.color || 'libre',
+    desc: f.desc || '', needs: Array.isArray(f.needs) ? f.needs : [], blocks: f.blocks !== false
+  };
+}
+function ideaSet(f){
+  try{ localStorage.setItem('bridge_idea_' + meta.active, JSON.stringify(f)); }catch(e){}
+}
+/* Prompt de départ complet, construit à partir du formulaire */
+function buildIdeaPrompt(f){
+  const ty = IDEA_TYPES.filter(function(t){ return t.k === f.type; })[0] || IDEA_TYPES[1];
+  const st = IDEA_STYLES.filter(function(s){ return s.k === f.style; })[0] || IDEA_STYLES[0];
+  const co = IDEA_COLORS.filter(function(c){ return c.k === f.color; })[0] || IDEA_COLORS[0];
+  const needs = IDEA_NEEDS.filter(function(n){ return f.needs.indexOf(n.k) !== -1; }).map(function(n){ return n.p; });
+  const name = f.name.trim();
+  const L = [];
+  L.push('Tu vas créer pour moi ' + ty.p + (name ? ', nommé « ' + name + ' »' : '') + '. Je ne connais pas le code : tu fais tout.');
+  L.push('');
+  L.push('MON IDÉE : ' + (f.desc.trim() || '(je n\'ai pas encore décrit mon idée : pose-moi les questions utiles)'));
+  L.push('STYLE VISUEL : ' + (st.k === 'libre' ? st.p : st.l + ' — ' + st.p));
+  L.push('COULEUR PRINCIPALE : ' + (co.c ? co.l.toLowerCase() + ' (' + co.c + ')' : 'au choix, cohérente avec le style'));
+  L.push('BESOINS : ' + (needs.length ? needs.join(' ; ') : 'aucun besoin particulier'));
+  L.push('LANGUE DE L\'INTERFACE : français');
+  L.push('');
+  L.push('COMMENT TRAVAILLER :');
+  L.push('1. S\'il te manque une information importante, pose-moi au maximum 3 questions simples, toutes en même temps, puis attends mes réponses. Sinon, écris directement le code.');
+  L.push('2. Écris le code COMPLET dans UN SEUL fichier HTML (HTML, CSS et JavaScript ensemble), qui fonctionne tel quel dès que je l\'ouvre. Ne coupe jamais le code et n\'écris jamais « … ».');
+  L.push('3. ' + ty.h);
+  L.push('4. Code lisible et bien indenté (jamais minifié), sans bibliothèque externe sauf si je te le demande, et sans fonctionnalité que je n\'ai pas demandée.');
+  L.push('5. Prévois quelques données d\'exemple et un état vide soigné, pour que l\'écran ne soit pas vide au premier lancement.');
+  L.push('6. ' + (name ? 'Mets exactement « ' + name + ' » dans la balise <title>.' : 'Choisis un nom court et mets-le dans la balise <title>.'));
+  if (f.blocks){
+    L.push('');
+    L.push('DÉCOUPAGE EN BLOCS (obligatoire) : découpe tout le code en petits blocs À PLAT (jamais imbriqués), délimités par des marqueurs en commentaires :');
+    L.push('  JS / CSS : ' + JO + '#BLOC:nom' + JC + ' … ' + JO + '#FIN:nom' + JC);
+    L.push('  HTML : ' + OC + '#BLOC:nom' + CC + ' … ' + OC + '#FIN:nom' + CC);
+    L.push('- Un bloc = une fonction, un groupe de règles CSS ou une section HTML. Noms uniques, préfixés : fn:, css:, html:, const:. Exemples : fn:ajouterTache, css:.carte, html:entete, const:CONFIG.');
+    L.push('- Chaque #BLOC a son #FIN du même nom ; jamais un bloc dans un autre ; jamais de marqueur à l\'intérieur d\'une chaîne de caractères ou d\'un template.');
+    L.push('- Dans le JavaScript, n\'écris jamais « ' + '</' + 'script> » en clair : écris « <\\/script> ».');
+  }
+  L.push('');
+  L.push('FORMAT DE TA RÉPONSE : une courte phrase, puis TOUT le fichier dans UN SEUL bloc de code entouré de 4 backticks (' + FENCE + 'html … ' + FENCE + '). Rien d\'autre dans ce bloc de code.');
+  return L.join('\n');
+}
+/* Formulaire « Idée » : nom, type, style, couleur, besoins -> prompt de départ */
+function openIdea(){
+  const f = ideaGet();
+  const close = function(){ bg.remove(); };
+  const lab = function(t){ return h('div', { class: 'fm-l' }, t); };
+  const name = h('input', { type: 'text', class: 'fm-in', placeholder: 'Ex. : Mon carnet de recettes', maxlength: '40' });
+  name.value = f.name;
+  const desc = h('textarea', { rows: '3', placeholder: 'Ex. : je note mes recettes, je les classe par catégorie et je cherche par ingrédient' });
+  desc.value = f.desc;
+  const pick = function(list, key, mk, cls){
+    const wrap = h('div', { class: cls });
+    const paint = function(){ [].forEach.call(wrap.children, function(c, i){ c.classList.toggle('on', list[i].k === f[key]); }); };
+    list.forEach(function(it){
+      const b = mk(it);
+      b.onclick = function(){ f[key] = it.k; paint(); };
+      wrap.append(b);
+    });
+    paint();
+    return wrap;
+  };
+  const multi = function(list, arr, mk){
+    const wrap = h('div', { class: 'fm-g' });
+    list.forEach(function(it){
+      const b = mk(it);
+      b.classList.toggle('on', arr.indexOf(it.k) !== -1);
+      b.onclick = function(){
+        const at = arr.indexOf(it.k);
+        if (at === -1) arr.push(it.k); else arr.splice(at, 1);
+        b.classList.toggle('on', at === -1);
+      };
+      wrap.append(b);
+    });
+    return wrap;
+  };
+  const chip = function(it){ return h('button', { class: 'fm-c', type: 'button' }, it.l); };
+  const blk = h('button', { class: 'fm-c', type: 'button' }, 'Code découpé en blocs (recommandé)');
+  blk.classList.toggle('on', f.blocks);
+  blk.onclick = function(){ f.blocks = !f.blocks; blk.classList.toggle('on', f.blocks); };
+  const bg = h('div', { class: 'sheet-bg', onclick: function(e){ if (e.target === bg) close(); } },
+    h('div', { class: 'sheet' },
+      h('h3', {}, 'Ton idée'),
+      h('p', { class: 'mut' }, 'Remplis ce que tu sais, copie le prompt, colle-le à ton IA. Elle te posera les questions qui manquent.'),
+      lab('Nom du projet'), name,
+      lab('Type'), pick(IDEA_TYPES, 'type', chip, 'fm-g'),
+      lab('Style'), pick(IDEA_STYLES, 'style', function(s){
+        return h('button', { class: 'fm-s', type: 'button' }, h('div', { class: 'fm-sw', style: s.box }, h('div', { style: s.in }, s.t || '')), h('span', {}, s.l));
+      }, 'fm-gs'),
+      lab('Couleur principale'), pick(IDEA_COLORS, 'color', function(c){
+        return h('button', { class: 'fm-d', type: 'button', title: c.l, style: c.c ? 'background:' + c.c : '' }, c.c ? '' : 'Aa');
+      }, 'fm-g'),
+      lab('Ce que ça doit faire'), desc,
+      lab('Besoins'), multi(IDEA_NEEDS, f.needs, chip),
+      lab('Découpage'), h('div', { class: 'fm-g' }, blk),
+      h('div', { class: 'fm-act' },
+        h('button', { class: 'btn ghost', onclick: close }, 'Annuler'),
+        h('button', { class: 'btn', onclick: function(){
+          f.name = name.value.trim();
+          f.desc = desc.value;
+          ideaSet(f);
+          paintProj();
+          close();
+          copyText(buildIdeaPrompt(f), 'Prompt copié — colle-le à ton IA, puis colle son code dans le rond 1');
+        } }, 'Copier le prompt'))
+    )
+  );
+  document.body.append(bg);
 }
 
 function activeItem(){
