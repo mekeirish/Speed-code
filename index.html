@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#2c2b30">
+<meta name="theme-color" content="#0a0b0f">
 <title>Speed code</title>
 <style>
 :root{
@@ -2131,6 +2131,27 @@ navigator.serviceWorker.register('./sw.js').catch(err=>console.error(err));
 }
 </script>
 
+<style id="mastercode-signature-style">
+#mastercode-signature{
+  position:fixed;
+  left:0;
+  right:0;
+  bottom:calc(3px + env(safe-area-inset-bottom, 0px));
+  z-index:2147482000;
+  text-align:center;
+  font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+  font-size:10px;
+  font-weight:500;
+  letter-spacing:.06em;
+  color:rgba(148,163,184,.55);
+  pointer-events:none;
+  user-select:none;
+  -webkit-user-select:none;
+}
+</style>
+<div id="mastercode-signature">Made by Laiche Brahim</div>
+    
+
 <style id="mastercode-native-style">
 html{
   touch-action:manipulation;
@@ -2285,7 +2306,7 @@ input,textarea,[contenteditable="true"]{
 
 <script>
 (function(){
-  var DARK = '#2c2b30';
+  var DARK = '#0a0b0f';
   var LIGHT = '#ffffff';
   var mq = window.matchMedia('(prefers-color-scheme: dark)');
   function apply(){
