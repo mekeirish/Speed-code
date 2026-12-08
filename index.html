@@ -82,9 +82,9 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 282px))}
 }
 .rc.done:not(.cur){opacity:.6}
 .rc.done.cur{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--acc)}
-.rc.active{border-color:var(--acc);font-size:22px}
+.rc.active{border-color:var(--paste);font-size:22px;border-width:3px}
 .rc.active::before{
-  content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--acc);
+  content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--paste);
   pointer-events:none;animation:ring 2s ease-out infinite;
 }
 .rc.fail::before{border-color:var(--err)}
@@ -247,6 +247,9 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 282px))}
 .rc.active.ghost{opacity:.5;border-style:dashed;animation:none}
 .rc.active.ghost::before{display:none}
 .bdel{width:100%;margin-top:6px;color:var(--err);font-size:12.5px;font-weight:600}
+/* Couleur réservée au rond « coller ici » : aucune branche ne l'utilise */
+:root{--paste:#f2f2f5}
+.rc.active.ghost{border-color:var(--line2)}
 /* ---------- Mode Express : le strict nécessaire ---------- */
 .express .rl{display:none}
 .express .ribbon{padding:16px 16px 14px}
@@ -443,6 +446,7 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 282px))}
     <div class="sbar">
       <span id="pLabel">Aperçu en direct</span>
       <span class="sb">
+        <button id="bCopyClean" class="mini" title="Copier le code propre (sans balises)" aria-label="Copier le code propre, sans balises">{ }</button>
         <button id="bReload" class="mini" title="Relancer l'aperçu">↻</button>
         <button id="bFull" class="mini" title="Plein écran">⛶</button>
       </span>
@@ -1132,6 +1136,12 @@ async function copyText(text, okMsg){
   }
   vib(15);
   toast(okMsg || 'Copié ✓');
+}
+function stripMarks(code){
+  const out = (code || '').split('\n').filter(function(line){
+    return !RE_OPEN.test(line) && !RE_CLOSE.test(line);
+  });
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
 }
 
 function toast(msg, actionLabel, actionFn){
@@ -2846,6 +2856,10 @@ window.addEventListener('resize', fitSoon);
 if (window.ResizeObserver) new ResizeObserver(fitSoon).observe($('.stage'));
 $('#bSay').onclick = toggleSay;
 window.addEventListener('pagehide', function(){ stopSpeak(true); });
+$('#bCopyClean').onclick = function(){
+  const v = lastVersion();
+  if (v) copyText(stripMarks(v.code), 'Code propre copié (étape ' + v.n + ')');
+};
 /* Le ruban n'a plus de défilement : il affiche 5 places fixes (voir ribbonSlots). Fonction conservée vide. */
 function ribbonMagnet(){}
 ribbonMagnet($('#ribbon'));
