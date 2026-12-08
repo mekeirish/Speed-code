@@ -199,25 +199,17 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 282px))}
   border:1px solid var(--line2);background:var(--card2);color:var(--txt);border-radius:9px;
   min-width:32px;height:28px;font-size:14px;cursor:pointer;padding:0 7px;
 }
-/* ---------- Sous-titre de la lecture (bande sous l'aperçu, visible seulement pendant la lecture) ---------- */
-.say{
-  flex:0 0 auto;display:none;align-items:center;width:0;min-width:100%;
-  padding:6px 8px;background:#17171a;border-top:1px solid var(--line);
-}
-.say.on{display:flex}
-.say[hidden]{display:none}
-.phone.full .say{padding-bottom:calc(6px + env(safe-area-inset-bottom))}
+/* ---------- Lecture du résumé : le texte défile dans la barre « Étape » ; l'ancienne bande sous l'aperçu n'est plus utilisée ---------- */
+.say{display:none!important}
 /* Bouton son (dans la barre du haut) */
 #bSay .st{display:none}
 #bSay.on{border-color:var(--acc);color:var(--acc);box-shadow:0 0 0 3px rgba(168,184,208,.18)}
 #bSay.on .pl{display:none}
 #bSay.on .st{display:block}
-/* Sous-titre : UNE seule ligne, qui défile horizontalement si elle est trop longue */
-.saytxt{
-  display:block;flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;
-  font-size:12.5px;line-height:20px;color:var(--txt);padding:7px 11px;border-radius:19px;
-  background:rgba(18,18,20,.88);border:1px solid var(--line2);animation:fade .25s;
-}
+/* Texte lu : UNE seule ligne qui défile dans l'espace du libellé, sans rien déplacer */
+.phone .sbar #pLabel{flex:1 1 0}
+.phone .sbar .sb{flex:none}
+.phone .sbar #pLabel.reading{text-overflow:clip;color:var(--txt)}
 .sayin{display:inline-block;white-space:nowrap}
 .sayin.run{animation:saymove var(--dur,6s) linear .6s forwards}
 @keyframes saymove{from{transform:translateX(0)}to{transform:translateX(calc(-1 * var(--d,0px)))}}
@@ -1491,21 +1483,18 @@ function sayText(i){
   const v = state.versions[i];
   return v ? (v.say || autoSay(i)) : '';
 }
-/* Bouton son : état « lecture en cours » + sous-titre sur une ligne qui défile */
+/* Bouton son : état « lecture en cours » + texte qui défile dans la barre « Étape » (aucun changement de mise en page) */
 function paintSay(text){
-  const box = $('#sayTxt');
-  box.textContent = '';
-  const was = $('#say').classList.contains('on');
-  $('#say').classList.toggle('on', !!text);
+  const lab = $('#pLabel');
   $('#bSay').classList.toggle('on', !!text);
   $('#bSay').title = text ? 'Arrêter la lecture' : 'Écouter le résumé';
-  if (was !== !!text) fitPreview();
-  if (!text) return;
+  lab.classList.toggle('reading', !!text);
+  if (!text){ syncPreview(); return; }
+  lab.textContent = '';
   const inner = h('span', { class: 'sayin' }, text);
-  box.append(inner);
+  lab.append(inner);
   requestAnimationFrame(function(){
-    const free = box.clientWidth - 22;
-    const over = inner.offsetWidth - free;
+    const over = inner.offsetWidth - lab.clientWidth;
     if (over > 2){
       inner.style.setProperty('--d', over + 'px');
       inner.style.setProperty('--dur', Math.max(2, text.length * 0.07) + 's');
