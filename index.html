@@ -108,7 +108,7 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 230px))}
 .itl{font-weight:600;font-size:15px;letter-spacing:.1px}
 .isub{font-size:13px;color:var(--mut);margin-top:2px;line-height:1.3;
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.isub.bad{color:#f0959a}
+.isub.bad{color:#f0959a;display:block;-webkit-line-clamp:unset;overflow:visible;word-break:break-word;user-select:text}
 .ilast{font-size:12px;color:#aab4c4;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .warn{font-size:12px;color:var(--warn);margin-top:3px}
 .chips{display:flex;gap:8px;margin:6px -4px 0;overflow-x:auto;scrollbar-width:none;padding:4px 4px 5px}
@@ -456,15 +456,15 @@ function indexBlocks(lines){
       stack.push({ name: m[1], start: i, depth: stack.length });
     } else if ((m = RE_CLOSE.exec(ln))){
       const top = stack[stack.length - 1];
-      if (!top){ errors.push('#FIN:' + m[1] + ' sans #BLOC correspondant'); return; }
+      if (!top){ errors.push('#FIN:' + m[1] + ' (ligne ' + (i + 1) + ') sans #BLOC correspondant'); return; }
       stack.pop();
-      if (top.name !== m[1]){ errors.push('#FIN:' + m[1] + ' ne correspond pas à #BLOC:' + top.name); return; }
+      if (top.name !== m[1]){ errors.push('#FIN:' + m[1] + ' (ligne ' + (i + 1) + ') ne correspond pas à #BLOC:' + top.name + ' (ligne ' + (top.start + 1) + ')'); return; }
       top.end = i;
-      if (map[top.name]) errors.push('Bloc "' + top.name + '" en double');
+      if (map[top.name]) errors.push('Bloc "' + top.name + '" en double (ligne ' + (top.start + 1) + ')');
       else { map[top.name] = top; list.push(top); }
     }
   });
-  stack.forEach(function(b){ errors.push('Bloc "' + b.name + '" jamais fermé (#FIN manquant)'); });
+  stack.forEach(function(b){ errors.push('Bloc "' + b.name + '" (ligne ' + (b.start + 1) + ') jamais fermé (#FIN manquant)'); });
   list.sort(function(a, b){ return a.start - b.start; });
   return { map, list, errors };
 }
