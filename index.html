@@ -200,7 +200,7 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 230px))}
   min-width:32px;height:28px;font-size:14px;cursor:pointer;padding:0 7px;
 }
 /* ---------- Bouton son (en bas à gauche de l'aperçu) ---------- */
-.say{position:absolute;left:8px;bottom:8px;z-index:5;display:flex;align-items:flex-end;gap:8px;max-width:calc(100% - 16px);pointer-events:none}
+.say{position:absolute;left:8px;bottom:8px;z-index:5;display:flex;align-items:center;gap:8px;max-width:calc(100% - 16px);pointer-events:none}
 .say[hidden]{display:none}
 .saybtn{
   pointer-events:auto;flex:0 0 38px;width:38px;height:38px;border-radius:50%;padding:0;cursor:pointer;
@@ -213,12 +213,18 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 230px))}
 .say.on .saybtn{border-color:var(--acc);color:var(--acc);box-shadow:0 0 0 3px rgba(168,184,208,.18),0 4px 14px rgba(0,0,0,.45)}
 .say.on .saybtn .pl{display:none}
 .say.on .saybtn .st{display:block}
+/* Sous-titre : UNE seule ligne, qui défile horizontalement si elle est trop longue */
 .saytxt{
-  display:none;min-width:0;font-size:12.5px;line-height:1.35;color:var(--txt);padding:8px 11px;border-radius:14px;
-  background:rgba(18,18,20,.88);border:1px solid var(--line2);animation:fade .25s;
+  display:none;flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;
+  font-size:12.5px;line-height:20px;color:var(--txt);padding:7px 11px;border-radius:19px;
+  background:rgba(18,18,20,.88);border:1px solid var(--line2);
   -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
 }
-.say.on .saytxt{display:block}
+.say.on .saytxt{display:block;animation:fade .25s}
+.sayin{display:inline-block;white-space:nowrap}
+.sayin.run{animation:saymove var(--dur,6s) linear .6s forwards}
+@keyframes saymove{from{transform:translateX(0)}to{transform:translateX(calc(-1 * var(--d,0px)))}}
+.lsel{flex:0 0 auto;max-width:46%;background:var(--bg2,#1b1b1f);color:var(--txt);border:1px solid var(--line2);border-radius:10px;padding:9px 10px;font-size:14px;font-family:inherit}
 .screen{position:relative;flex:0 0 auto;overflow:hidden;background:#0c0c0e}
 .screen iframe{position:absolute;left:0;top:0;border:0;background:#fff;transform-origin:0 0}
 .empty{
@@ -1254,32 +1260,51 @@ function sayText(i){
   const v = state.versions[i];
   return v ? (v.say || autoSay(i)) : '';
 }
-/* Bouton son : état « lecture en cours » + sous-titre */
+/* Bouton son : état « lecture en cours » + sous-titre sur une ligne qui défile */
 function paintSay(text){
-  $('#sayTxt').textContent = text || '';
+  const box = $('#sayTxt');
+  box.textContent = '';
   $('#say').classList.toggle('on', !!text);
   $('#bSay').title = text ? 'Arrêter la lecture' : 'Écouter le résumé';
+  if (!text) return;
+  const inner = h('span', { class: 'sayin' }, text);
+  box.append(inner);
+  requestAnimationFrame(function(){
+    const free = box.clientWidth - 22;
+    const over = inner.offsetWidth - free;
+    if (over > 2){
+      inner.style.setProperty('--d', over + 'px');
+      inner.style.setProperty('--dur', Math.max(2, text.length * 0.07) + 's');
+      inner.classList.add('run');
+    }
+  });
 }
 function stopSpeak(quiet){
   SAY.utt = null;
+  SAY.tok = (SAY.tok || 0) + 1;
   try{ if ('speechSynthesis' in window) speechSynthesis.cancel(); }catch(e){}
   if (!quiet) paintSay('');
 }
-/* Lecture à voix haute avec la voix française du téléphone (gratuit, sans connexion) */
-function speakText(text){
+/* Lecture à voix haute avec une voix du téléphone, dans la langue choisie dans les options */
+async function speakText(text){
   if (!text) return;
   if (!('speechSynthesis' in window) || !window.SpeechSynthesisUtterance){ toast('Lecture vocale indisponible sur ce navigateur'); return; }
   stopSpeak(true);
+  const tok = SAY.tok;
+  const lang = sayLang();
+  SAY.utt = 'attente';
+  paintSay(text);
+  const voices = await voicesReady();
+  if (SAY.tok !== tok) return;
   const u = new SpeechSynthesisUtterance(text);
-  u.lang = 'fr-FR';
-  const fr = speechSynthesis.getVoices().filter(function(x){ return /^fr/i.test(x.lang); });
-  const pick = fr.filter(function(x){ return /^fr[-_]FR$/i.test(x.lang); })[0] || fr[0];
-  if (pick) u.voice = pick;
+  u.lang = lang;
+  const pick = pickVoice(lang, voices);
+  if (pick){ u.voice = pick; u.lang = pick.lang; }
+  else if (voices.length) toast('Aucune voix « ' + lang + ' » sur ce téléphone : installe-la dans les réglages vocaux');
   const end = function(){ if (SAY.utt === u){ SAY.utt = null; paintSay(''); } };
   u.onend = end;
   u.onerror = end;
   SAY.utt = u;
-  paintSay(text);
   speechSynthesis.speak(u);
 }
 function toggleSay(){
@@ -1287,6 +1312,47 @@ function toggleSay(){
   if (SAY.utt){ stopSpeak(); vib(8); return; }
   vib(8);
   speakText(sayText(curIndex()));
+}
+const SAY_LANGS = [
+  { k: 'fr-FR', l: 'Français' },
+  { k: 'en-US', l: 'English' },
+  { k: 'es-ES', l: 'Español' },
+  { k: 'ar-SA', l: 'العربية' },
+  { k: 'de-DE', l: 'Deutsch' },
+  { k: 'it-IT', l: 'Italiano' },
+  { k: 'pt-PT', l: 'Português' }
+];
+function sayLang(){ return settings.sayLang || 'fr-FR'; }
+/* Choisit la voix du téléphone qui correspond à la langue (fr-FR exact, sinon n'importe quel fr) */
+function pickVoice(lang, voices){
+  const norm = function(v){ return String(v.lang || '').replace('_', '-').toLowerCase(); };
+  const L = lang.toLowerCase(), base = L.split('-')[0];
+  const exact = voices.filter(function(v){ return norm(v) === L; });
+  const same = voices.filter(function(v){ return norm(v).split('-')[0] === base; });
+  return exact[0] || same[0] || null;
+}
+/* Sur téléphone, la liste des voix arrive en retard : on l'attend (1,2 s max) avant de lire */
+function voicesReady(){
+  return new Promise(function(resolve){
+    const get = function(){ try{ return speechSynthesis.getVoices() || []; }catch(e){ return []; } };
+    if (get().length) return resolve(get());
+    let done = false;
+    const fin = function(){ if (done) return; done = true; resolve(get()); };
+    try{ speechSynthesis.addEventListener('voiceschanged', fin, { once: true }); }catch(e){}
+    setTimeout(fin, 1200);
+  });
+}
+/* Ligne « Langue de lecture » des options, sous le bouton de lecture automatique */
+function sayLangRow(){
+  const sel = h('select', { class: 'lsel', 'aria-label': 'Langue de lecture',
+    onchange: function(){ settings.sayLang = sel.value; saveSettings(); stopSpeak(); } },
+    SAY_LANGS.map(function(l){ return h('option', { value: l.k }, l.l); }));
+  sel.value = sayLang();
+  return h('div', { class: 'opt' },
+    h('div', { class: 'ot' },
+      h('div', { class: 'ottl' }, 'Langue de lecture'),
+      h('div', { class: 'osub' }, 'Voix utilisée pour lire le résumé. Elle doit être installée sur ton téléphone.')),
+    sel);
 }
 /* Index de la version affichée (toutes les versions sont conservées) */
 function curIndex(){
@@ -2116,9 +2182,10 @@ function openOptions(){
         saveSettings();
         render();
       } });
-    return h('div', { class: 'opt' },
+    const row = h('div', { class: 'opt' },
       h('div', { class: 'ot' }, h('div', { class: 'ottl' }, o.title), h('div', { class: 'osub' }, o.desc)),
       sw);
+    return o.key === 'autoSpeak' ? h('div', {}, row, sayLangRow()) : row;
   });
   const bg = h('div', { class: 'sheet-bg', onclick: function(e){ if (e.target === bg) close(); } },
     h('div', { class: 'sheet' },
