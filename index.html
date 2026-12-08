@@ -485,23 +485,22 @@ function normalizeMarkers(code){
 function autoMark(code){
   let css = 0, js = 0;
   const used = {};
-  code = code.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, function(m, a, b, c){
+  /* Une seule passe, dans l'ordre du document : un <style> écrit dans une chaîne d'un script n'est jamais pris pour une vraie balise */
+  code = code.replace(/(<(style|script)\b([^>]*)>)([\s\S]*?)(<\/\2>)/gi, function(m, a, tag, attrs, b, c){
+    const isCss = tag.toLowerCase() === 'style';
+    if (!isCss){
+      if (/\bsrc\s*=/i.test(attrs)) return m;
+      if (/type\s*=\s*["']?(application\/json|application\/ld\+json|importmap|text\/template)/i.test(attrs)) return m;
+    }
     if (!b.trim()) return m;
-    css++;
-    const fine = markPieces('css', b, used);
+    if (isCss) css++; else js++;
+    const fine = markPieces(isCss ? 'css' : 'js', b, used);
     if (fine) return a + '\n' + fine + '\n' + c;
-    const n = 'css-' + css;
+    const n = (isCss ? 'css-' : 'js-') + (isCss ? css : js);
     return a + '\n/*#BLOC:' + n + '*/\n' + b.replace(/^\n+/, '').replace(/\s+$/, '') + '\n/*#FIN:' + n + '*/\n' + c;
   });
   code = code.replace(/(<script\b([^>]*)>)([\s\S]*?)(<\/script>)/gi, function(m, a, attrs, b, c){
-    if (/\bsrc\s*=/i.test(attrs)) return m;
-    if (/type\s*=\s*["']?(application\/json|application\/ld\+json|importmap|text\/template)/i.test(attrs)) return m;
-    if (!b.trim()) return m;
-    js++;
-    const fine = markPieces('js', b, used);
-    if (fine) return a + '\n' + fine + '\n' + c;
-    const n = 'js-' + js;
-    return a + '\n/*#BLOC:' + n + '*/\n' + b.replace(/^\n+/, '').replace(/\s+$/, '') + '\n/*#FIN:' + n + '*/\n' + c;
+    return m; /* déjà traité dans la première passe */
   });
   const bm = /<body\b[^>]*>/i.exec(code);
   if (bm){
