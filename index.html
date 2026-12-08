@@ -484,9 +484,12 @@ function normalizeMarkers(code){
 /* Balisage automatique simple : CSS, scripts, interface */
 function autoMark(code){
   let css = 0, js = 0;
+  const used = {};
   code = code.replace(/(<style\b[^>]*>)([\s\S]*?)(<\/style>)/gi, function(m, a, b, c){
     if (!b.trim()) return m;
     css++;
+    const fine = markPieces('css', b, used);
+    if (fine) return a + '\n' + fine + '\n' + c;
     const n = 'css-' + css;
     return a + '\n/*#BLOC:' + n + '*/\n' + b.replace(/^\n+/, '').replace(/\s+$/, '') + '\n/*#FIN:' + n + '*/\n' + c;
   });
@@ -495,6 +498,8 @@ function autoMark(code){
     if (/type\s*=\s*["']?(application\/json|application\/ld\+json|importmap|text\/template)/i.test(attrs)) return m;
     if (!b.trim()) return m;
     js++;
+    const fine = markPieces('js', b, used);
+    if (fine) return a + '\n' + fine + '\n' + c;
     const n = 'js-' + js;
     return a + '\n/*#BLOC:' + n + '*/\n' + b.replace(/^\n+/, '').replace(/\s+$/, '') + '\n/*#FIN:' + n + '*/\n' + c;
   });
@@ -510,6 +515,162 @@ function autoMark(code){
     }
   }
   return code;
+}
+/* Balisage fin : un bloc par règle CSS / par fonction ou instruction JS. Renvoie null si le découpage n'est pas sûr (on garde alors un seul gros bloc). */
+function markPieces(kind, text, used){
+  const segs = kind === 'css' ? splitCss(text) : splitJs(text);
+  if (!segs || segs.length < 2) return null;
+  const parts = segs.map(function(s){
+    let n = kind === 'css' ? cssName(s) : jsName(s), k = 1;
+    const base = n;
+    while (used[n]) n = base + '#' + (++k);
+    used[n] = 1;
+    return JO + '#BLOC:' + n + JC + '\n' + s.replace(/^\n+/, '').replace(/\s+$/, '') + '\n' + JO + '#FIN:' + n + JC;
+  });
+  return parts.join('\n');
+}
+function splitCss(src){
+  const segs = [];
+  let cur = '', depth = 0, has = false, q = '', i = 0;
+  const n = src.length;
+  while (i < n){
+    const ch = src.charAt(i);
+    if (q){
+      cur += ch;
+      if (ch === '\\'){ cur += src.charAt(i + 1); i += 2; continue; }
+      if (ch === q) q = '';
+      i++; continue;
+    }
+    if (ch === '/' && src.charAt(i + 1) === '*'){
+      const e = src.indexOf('*/', i + 2);
+      if (e < 0) return null;
+      cur += src.slice(i, e + 2); i = e + 2; continue;
+    }
+    cur += ch;
+    if (ch === '"' || ch === '\''){ q = ch; has = true; }
+    else if (ch === '{'){ depth++; has = true; }
+    else if (ch === '}'){
+      depth--;
+      if (depth < 0) return null;
+      if (depth === 0 && has){ segs.push(cur); cur = ''; has = false; }
+    }
+    else if (ch === ';' && depth === 0 && has){ segs.push(cur); cur = ''; has = false; }
+    else if (/\S/.test(ch)) has = true;
+    i++;
+  }
+  if (q || depth !== 0) return null;
+  if (cur.trim()){ if (segs.length) segs[segs.length - 1] += '\n' + cur.replace(/^\s+/, ''); else segs.push(cur); }
+  if (segs.join('').replace(/\s+/g, '') !== src.replace(/\s+/g, '')) return null;
+  return segs;
+}
+function cssName(seg){
+  const t = seg.replace(/\/\*[\s\S]*?\*\//g, '').trim();
+  const head = t.split(/[{;]/)[0].replace(/\s+/g, ' ').trim();
+  return 'css:' + (head.replace(/\s+/g, '_').replace(/[^\w.:#@()\[\]=,>+~%\-]/g, '_').slice(0, 44) || 'regle');
+}
+/* Saute un gabarit `…${…}…` à partir du ` d'ouverture ; renvoie la position juste après le ` de fermeture (ou -1) */
+function jsSkipTpl(src, i){
+  let j = i + 1;
+  const n = src.length;
+  while (j < n){
+    const c = src.charAt(j);
+    if (c === '\\'){ j += 2; continue; }
+    if (c === '`') return j + 1;
+    if (c === '$' && src.charAt(j + 1) === '{'){
+      j += 2;
+      let d = 1;
+      while (j < n && d > 0){
+        const e = src.charAt(j);
+        if (e === '`'){ j = jsSkipTpl(src, j); if (j < 0) return -1; continue; }
+        if (e === '"' || e === '\''){
+          j++;
+          while (j < n && src.charAt(j) !== e){ if (src.charAt(j) === '\\') j++; j++; }
+          j++; continue;
+        }
+        if (e === '{') d++;
+        else if (e === '}') d--;
+        j++;
+      }
+      continue;
+    }
+    j++;
+  }
+  return -1;
+}
+/* Découpe un script en instructions de premier niveau (fonctions, const…) sans jamais couper dans une chaîne, un gabarit, une regex ou un commentaire */
+function splitJs(src){
+  const segs = [];
+  const n = src.length;
+  let cur = '', i = 0, depth = 0, has = false, last = '';
+  const regexAfter = /[(,=:\[!&|?{};+\-*%<>~^]/;
+  const kw = /(?:^|[^\w$])(?:return|typeof|case|in|of|else|do|void|delete|throw|new|yield|await)\s*$/;
+  while (i < n){
+    const ch = src.charAt(i), nx = src.charAt(i + 1);
+    if (ch === '/' && nx === '/'){
+      let e = src.indexOf('\n', i); if (e < 0) e = n;
+      cur += src.slice(i, e); i = e; continue;
+    }
+    if (ch === '/' && nx === '*'){
+      const e = src.indexOf('*/', i + 2);
+      if (e < 0) return null;
+      cur += src.slice(i, e + 2); i = e + 2; continue;
+    }
+    if (ch === '"' || ch === '\''){
+      let j = i + 1;
+      while (j < n && src.charAt(j) !== ch){
+        if (src.charAt(j) === '\\') j++;
+        if (src.charAt(j) === '\n') return null;
+        j++;
+      }
+      if (j >= n) return null;
+      cur += src.slice(i, j + 1); i = j + 1; last = ch; has = true; continue;
+    }
+    if (ch === '`'){
+      const e = jsSkipTpl(src, i);
+      if (e < 0) return null;
+      cur += src.slice(i, e); i = e; last = '`'; has = true; continue;
+    }
+    if (ch === '/' && (last === '' || regexAfter.test(last) || kw.test(cur.slice(-14)))){
+      let j = i + 1, cls = false;
+      while (j < n){
+        const c = src.charAt(j);
+        if (c === '\n') return null;
+        if (c === '\\'){ j += 2; continue; }
+        if (c === '[') cls = true;
+        else if (c === ']') cls = false;
+        else if (c === '/' && !cls) break;
+        j++;
+      }
+      if (j >= n) return null;
+      j++;
+      while (/[a-z]/i.test(src.charAt(j))) j++;
+      cur += src.slice(i, j); i = j; last = '/'; has = true; continue;
+    }
+    if (ch === '{' || ch === '(' || ch === '[') depth++;
+    else if (ch === '}' || ch === ')' || ch === ']'){ depth--; if (depth < 0) return null; }
+    if (ch === '\n' && depth === 0 && has && (last === ';' || last === '}')){
+      const rest = src.slice(i + 1).replace(/^\s+/, '');
+      if (!/^(else\b|catch\b|finally\b|\.|\)|,|\?|:|&&|\|\||\+|\*|=|>)/.test(rest)){
+        segs.push(cur); cur = ''; has = false; last = ''; i++; continue;
+      }
+    }
+    cur += ch;
+    if (/\S/.test(ch)){ last = ch; has = true; }
+    i++;
+  }
+  if (depth !== 0) return null;
+  if (cur.trim()){ if (segs.length) segs[segs.length - 1] += '\n' + cur.replace(/^\s+/, ''); else segs.push(cur); }
+  if (segs.join('').replace(/\s+/g, '') !== src.replace(/\s+/g, '')) return null;
+  return segs;
+}
+function jsName(seg){
+  const code = seg.replace(/^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)+/, '');
+  let m;
+  if ((m = /^(?:async\s+)?function\s*\*?\s*([\w$]+)/.exec(code))) return 'fn:' + m[1];
+  if ((m = /^class\s+([\w$]+)/.exec(code))) return 'class:' + m[1];
+  if ((m = /^(?:const|let|var)\s+([\w$]+)/.exec(code))) return 'const:' + m[1];
+  if (/^\(\s*(?:async\s*)?(?:function|\([^)]*\)\s*=>|\w+\s*=>)/.test(code)) return 'iife:iife';
+  return 'code:' + (code.split('\n')[0].trim().replace(/\s+/g, '_').replace(/[^\w.:#()\[\]=,!&|<>$\-+]/g, '_').slice(0, 30) || 'bloc');
 }
 
 /* Vérifie le code collé à l'étape 1 */
@@ -532,6 +693,9 @@ function applyResponse(code, text){
   if (fences.length > 1) warnings.push(fences.length + ' blocs de code fusionnés');
   const body = fences.length ? fences.join('\n') : text;
   const lines = body.split(/\r?\n/);
+
+  const full = applyFullFile(code, lines, warnings);
+  if (full) return full;
 
   const ops = [];
   let cur = null, anchor = null, stray = 0;
@@ -626,6 +790,41 @@ function applyResponse(code, text){
   const out = L.join('\n');
   if (/<\/html>/i.test(code) && !/<\/html>/i.test(out)) return { ok: false, errors: ['Après application : </html> a disparu'], warnings };
   return { ok: true, code: out, changes, warnings, say: cleanSay(say) };
+}
+/* Si l'IA renvoie le fichier ENTIER (avec ses marqueurs), on le compare au code actuel au lieu de le refuser */
+function applyFullFile(code, lines, warnings){
+  const all = lines.join('\n');
+  if (!/<html[\s>]/i.test(all) || !/<\/html>/i.test(all)) return null;
+  let say = '';
+  const keep = [];
+  lines.forEach(function(l){
+    const m = RE_SAY.exec(l);
+    if (m) say += (say ? ' ' : '') + m[1]; else keep.push(l);
+  });
+  const nc = keep.join('\n').trim();
+  const nl = nc.split('\n'), ol = code.split('\n');
+  const ni = indexBlocks(nl), oi = indexBlocks(ol);
+  if (ni.errors.length || !ni.list.length || oi.errors.length) return null;
+  const txt = function(L, b){ return L.slice(b.start, b.end + 1).join('\n'); };
+  const changes = { modified: [], added: [], deleted: [] };
+  const changed = [];
+  ni.list.forEach(function(b){
+    const o = oi.map[b.name];
+    if (!o) changes.added.push(b.name);
+    else if (txt(nl, b) !== txt(ol, o)) changed.push(b);
+  });
+  changed.forEach(function(b){
+    const hasChild = changed.some(function(x){ return x !== b && x.start >= b.start && x.end <= b.end; });
+    if (!hasChild) changes.modified.push(b.name);
+  });
+  oi.list.forEach(function(o){ if (!ni.map[o.name]) changes.deleted.push(o.name); });
+  if (!changes.modified.length && !changes.added.length && !changes.deleted.length){
+    if (nc === code.trim()) return { ok: false, same: true, errors: ['La réponse ne change rien au code (blocs identiques)'], warnings };
+    changes.modified.push('hors blocs');
+  }
+  warnings.push('Fichier complet reçu : comparé au code actuel');
+  if (changes.deleted.length) warnings.push('Blocs absents de la réponse, donc supprimés : ' + short(changes.deleted.join(', '), 80));
+  return { ok: true, code: nc, changes: changes, warnings: warnings, say: cleanSay(say) };
 }
 /* Nettoie le résumé de l'IA : texte simple, 260 caractères maximum, coupé à la fin d'une phrase */
 function cleanSay(s){
@@ -1613,7 +1812,8 @@ async function restore(i){
 function download(){
   const v = lastVersion();
   if (!v) return;
-  const name = (titleOf(v.code) || 'projet').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'projet';
+  const cur = meta.list.find(function(p){ return p.id === meta.active; });
+  const name = ((cur && cur.custom) || titleOf(v.code) || 'projet').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'projet';
   const blob = new Blob([v.code], { type: 'text/html' });
   const a = h('a', { href: URL.createObjectURL(blob), download: name + '.html' });
   document.body.append(a);
