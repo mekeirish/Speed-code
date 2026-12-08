@@ -243,6 +243,10 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 282px))}
 .bdot{width:18px;height:18px;border-radius:50%;flex:none;border:3px solid var(--br,var(--line2));background:var(--card2)}
 .btx{flex:1;font-weight:700}
 .bsub{color:var(--mut);font-size:12px}
+/* Rond d'attente estompé quand on regarde une étape du milieu : toucher = « Brancher ici » */
+.rc.active.ghost{opacity:.5;border-style:dashed;animation:none}
+.rc.active.ghost::before{display:none}
+.bdel{width:100%;margin-top:6px;color:var(--err);font-size:12.5px;font-weight:600}
 /* ---------- Mode Express : le strict nécessaire ---------- */
 .express .rl{display:none}
 .express .ribbon{padding:16px 16px 14px}
@@ -1291,11 +1295,11 @@ function applyPatch(baseCode, hunks){
   while (pos < L.length) out.push(L[pos++]);
   return out.join('\n');
 }
-/* Prépare un projet pour le stockage : chaque étape ne garde que ses différences (vérifiées) */
 function packProject(st){
   const vs = st.versions;
   return {
     cur: st.cur, attempts: st.attempts,
+    fork: (st.fork === undefined || st.fork === null) ? null : st.fork,
     versions: vs.map(function(v, i){
       const o = Object.assign({}, v);
       delete o.patch;
@@ -1323,7 +1327,10 @@ function unpackProject(raw){
     delete o.p;
     vs.push(o);
   });
-  return { versions: vs, attempts: Array.isArray(raw.attempts) ? raw.attempts : [], cur: raw.cur };
+  /* « Brancher ici » en attente : gardé seulement s'il vise bien l'étape affichée */
+  const c = (Number.isInteger(raw.cur) && raw.cur >= 0 && raw.cur < vs.length) ? raw.cur : vs.length - 1;
+  const fork = (Number.isInteger(raw.fork) && raw.fork === c) ? c : null;
+  return { versions: vs, attempts: Array.isArray(raw.attempts) ? raw.attempts : [], cur: raw.cur, fork: fork };
 }
 async function loadProject(id){
   const raw = await dbGet('p:' + id);
@@ -1820,7 +1827,7 @@ function fmtRuntime(e, code){
 
 async function onActive(){
   if (busy) return;
-  if (!canPaste()){ toast('Appui long sur le rond de l\'étape → « Brancher ici », puis colle'); return; }
+  if (!canPaste()){ await startFork(curIndex()); return; }
   softError = '';
   const text = settings.pasteOnTap ? await readClip() : await pasteSheet('Colle ici le code ou la réponse de l\'IA, puis valide.');
   if (text === null) return;
@@ -1983,7 +1990,7 @@ function activeText(){
   }
   if (old){
     title = 'Tu regardes l\'étape ' + lastVersion().n;
-    sub = 'Pour continuer depuis ici : appui long sur son rond → « Brancher ici ». Sinon glisse jusqu\'au bout de la ligne.';
+    sub = 'Pour continuer depuis ici, touche le rond « Brancher ». Sinon glisse jusqu\'au bout de la ligne.';
   }
   if (busy) sub = busyMsg;
   if (softError) sub = softError;
@@ -2043,7 +2050,7 @@ function ideaItem(){
   }, '✎');
   return h('div', { class: 'ritem pin' }, btn, h('div', { class: 'rl' }, started ? 'Modifier' : 'Idée'));
 }
-/* Les ronds qui défilent : toute la ligne affichée (+ le rond d'attente si on peut coller).
+/* Les ronds qui défilent : toute la ligne affichée + le rond d'attente (estompé « Brancher » si on regarde une étape du milieu).
    Les autres branches sont masquées (voir ⊞ et l'appui long). */
 function ribbonSlots(){
   const vs = state.versions;
@@ -2054,11 +2061,10 @@ function ribbonSlots(){
     const up = [];
     for (let i = cur; i >= 0; i = t.par[i]) up.unshift(i);
     list = up.map(function(i){ return { t: 'done', v: vs[i], i: i }; });
-    list.push({ t: 'active' });
-  } else {
-    if (vs.length) list = lineOf(t, cur).map(function(i){ return { t: 'done', v: vs[i], i: i }; });
-    if (!vs.length || t.kids[cur].length === 0) list.push({ t: 'active' });
+  } else if (vs.length){
+    list = lineOf(t, cur).map(function(i){ return { t: 'done', v: vs[i], i: i }; });
   }
+  list.push({ t: 'active' });
   return list;
 }
 function ribbonCell(s, k, slots){
@@ -2096,11 +2102,9 @@ function openOverview(){
     if (i === curIndex()) curBtn = b;
     grid.append(h('div', {}, b));
   });
-  if (canPaste()){
-    const ab = activeItem().firstChild;
-    ab.addEventListener('click', close, true);
-    grid.append(h('div', {}, ab));
-  }
+  const ab = activeItem().firstChild;
+  ab.addEventListener('click', close, true);
+  grid.append(h('div', {}, ab));
   const bg = h('div', { class: 'sheet-bg', onclick: function(e){ if (e.target === bg) close(); } },
     h('div', { class: 'sheet' },
       h('h3', {}, 'Toutes les étapes'),
@@ -2116,19 +2120,67 @@ function openOverview(){
 function forkIcon(s){
   return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.4"/><circle cx="6" cy="19" r="2.4"/><circle cx="18" cy="8" r="2.4"/><path d="M6 7.4v9.2M18 10.4c0 4-6 3-11 7"/></svg>';
 }
-/* « Brancher ici » : la suite existante est masquée, le rond d'attente prend la couleur de la nouvelle branche */
+/* « Brancher ici » : la suite existante est masquée, le rond d'attente prend la couleur de la nouvelle branche.
+   L'attente est sauvegardée : elle survit à un rechargement. */
 async function startFork(i){
   if (busy) return;
   if (i !== curIndex()) await restore(i);
   state.fork = i;
+  await save();
   render();
   toast('Nouvelle branche · colle la réponse de l\'IA');
 }
-function cancelFork(){
+async function cancelFork(){
   state.fork = null;
+  await save();
   render();
 }
-/* Appui long sur un rond : ★ favori, ⑂ brancher ici, et la pile des autres suites s'il y en a */
+/* Supprime la branche à laquelle appartient l'étape i (son premier rond et tout ce qui suit),
+   puis renumérote les étapes restantes. Le tronc ne peut pas être supprimé. */
+async function deleteBranch(i){
+  if (busy) return;
+  const t = tree();
+  const s = t.br[i];
+  if (!s) return;
+  const gone = new Set();
+  const todo = [s];
+  while (todo.length){
+    const x = todo.pop();
+    gone.add(x);
+    t.kids[x].forEach(function(c){ todo.push(c); });
+  }
+  const nums = state.versions.filter(function(v, x){ return gone.has(x); }).map(function(v){ return v.n; });
+  const ok = await confirmSheet(
+    'Supprimer cette branche ?',
+    gone.size + ' étape' + (gone.size > 1 ? 's' : '') + ' (' + nums.join(', ') + ') seront supprimées définitivement. Le reste ne change pas.',
+    'Supprimer', true);
+  if (!ok) return;
+  const cur = curIndex();
+  const target = gone.has(cur) ? t.par[s] : cur;
+  const map = {};
+  const kept = [];
+  const old = [];
+  state.versions.forEach(function(v, x){
+    if (gone.has(x)) return;
+    map[x] = kept.length;
+    kept.push(v);
+    old.push(x);
+  });
+  kept.forEach(function(v, x){
+    v.n = x + 1;
+    if (x > 0) v.from = map[t.par[old[x]]] + 1;
+    if (v.pc !== undefined){ if (map[v.pc] === undefined) delete v.pc; else v.pc = map[v.pc]; }
+    delete v.patch;
+  });
+  state.versions = kept;
+  state.attempts = [];
+  softError = '';
+  setCur(map[target]);
+  await save();
+  render();
+  showNote('Branche supprimée');
+}
+/* Appui long sur un rond : ★ favori, ⑂ brancher ici, suites empilées, et suppression de la branche */
 function openBubble(btn, i){
   const vs = state.versions, v = vs[i], t = tree();
   const born = Date.now();
@@ -2169,6 +2221,10 @@ function openBubble(btn, i){
       }, h('span', { class: 'bdot' }), h('span', { class: 'btx' }, 'Étape ' + vs[c].n + (t.br[c] === 0 ? ' · principale' : '')), h('span', { class: 'bsub' }, len + (len > 1 ? ' étapes' : ' étape'))));
     });
     bub.append(stack);
+  }
+  if (t.br[i] > 0){
+    bub.append(h('button', { class: 'bbtn bdel', onclick: function(){ close(); deleteBranch(i); } },
+      'Supprimer cette branche (dès l\'étape ' + vs[t.br[i]].n + ')'));
   }
   const ov = h('div', { class: 'bov', onclick: function(e){ if (e.target === ov && Date.now() - born > 350) close(); } }, bub);
   document.body.append(ov);
@@ -2373,13 +2429,19 @@ function activeItem(){
   const t = activeText();
   const bad = t.failed || !!softError;
   const forkOn = !!state.versions.length && state.fork === curIndex();
+  const ghost = !!state.versions.length && !busy && !canPaste();
   const btn = h('button', {
-    class: 'rc active' + (bad ? ' fail' : '') + (busy ? ' busy' : '') + (forkOn ? ' br' : ''),
+    class: 'rc active' + (bad ? ' fail' : '') + (busy ? ' busy' : '') + (forkOn ? ' br' : '') + (ghost ? ' ghost' : ''),
     style: nodeStyle(i) + (forkOn ? ';--br:' + nextBrColor(tree()) : ''),
     onclick: onActive
   }, busy ? h('div', { class: 'spin' }) : String(i + 1),
      (!busy && state.attempts.length) ? h('span', { class: 'cnt' }, String(state.attempts.length)) : null);
-  const lbl = busy ? 'Patiente…' : (t.failed ? 'Corriger' : 'Coller');
+  if (ghost){
+    const gk = h('span', { class: 'fk' });
+    gk.innerHTML = forkIcon(11);
+    btn.append(gk);
+  }
+  const lbl = busy ? 'Patiente…' : (ghost ? 'Brancher' : (t.failed ? 'Corriger' : 'Coller'));
   return h('div', { class: 'ritem' }, btn, h('div', { class: 'rl on' }, lbl));
 }
 
