@@ -173,6 +173,35 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 282px))}
   background-attachment:fixed;
 }
 .ritem.pin .rc{width:60px;height:60px}
+/* ---------- Ruban à 6 places : ✎ · 4 places d'étapes (qui se remplissent de gauche à droite) · vue d'ensemble ---------- */
+#ribbon{
+  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:start;
+  overflow:visible;padding:16px 4px 8px;cursor:default;touch-action:pan-y;
+  -webkit-mask-image:none;mask-image:none;
+}
+.express #ribbon{padding-bottom:14px}
+#ribbon .ritem{width:auto;min-width:0;position:relative}
+#ribbon .ritem.pin{position:relative;left:auto;background:none}
+#ribbon .ritem.empty{visibility:hidden}
+#ribbon .rc{width:54px;height:54px}
+#ribbon .rl{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* rond « vue d'ensemble » */
+.rc.grid{border:2px dashed var(--acc);color:var(--acc);background:rgba(168,184,208,.08)}
+.gcnt{
+  position:absolute;top:-6px;right:-6px;min-width:22px;height:22px;border-radius:11px;padding:0 5px;
+  background:var(--acc);color:#141416;font-size:12px;font-weight:800;display:grid;place-items:center;
+}
+/* ---------- Vue d'ensemble : tous les ronds en grille de 6 colonnes ---------- */
+.og{
+  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:16px 4px;justify-items:center;
+  margin:14px 0 6px;padding:8px 2px 10px;max-height:min(52dvh,430px);overflow-y:auto;overscroll-behavior:contain;
+}
+.og .rc{width:46px;height:46px;font-size:16px}
+.og .rc.active{font-size:17px}
+.og .rc.cur::after{width:16px;height:16px;font-size:10px;right:-4px;bottom:-4px}
+.og .rc.star::before{width:16px;height:16px;font-size:9px;left:-4px;top:-4px}
+.og .cnt{min-width:18px;height:18px;font-size:10px;top:-5px;right:-5px}
+.og .rc.done:not(.cur){opacity:.78}
 /* ---------- Mode Express : le strict nécessaire ---------- */
 .express .rl{display:none}
 .express .ribbon{padding:16px 16px 14px}
@@ -1838,7 +1867,7 @@ function activeText(){
     title = 'Étape ' + (state.versions.length + 1) + ' · Coller la réponse de l\'IA';
     sub = settings.pasteOnTap ? 'Copie les blocs de l\'IA, puis touche le rond' : 'Touche le rond, puis colle la réponse de l\'IA';
   }
-  if (old) sub += ' · à partir de l\'étape ' + lastVersion().n + ' (les autres sont conservées)';
+  if (old) sub = 'Tu regardes l\'étape ' + (curIndex() + 1) + ' · glisse ou touche ⊞ pour revenir à la dernière, puis colle la réponse de l\'IA (rien n\'est perdu)';
   if (busy) sub = busyMsg;
   if (softError) sub = softError;
   return { title: title, sub: sub, first: first, failed: failed };
@@ -1889,6 +1918,64 @@ function ideaItem(){
     onclick: started ? openChange : openIdea
   }, '✎');
   return h('div', { class: 'ritem pin' }, btn, h('div', { class: 'rl' }, started ? 'Modifier' : 'Idée'));
+}
+/* Les 6 places du ruban : ✎ · 4 places d'étapes · vue d'ensemble.
+   Les étapes (et le rond d'attente) se remplissent de gauche à droite : étape 1 au rond 2, étape 2 au rond 3, etc.
+   Quand il y en a plus de 4, la fenêtre glisse pour garder l'étape affichée visible, avec ses voisines. */
+function ribbonSlots(){
+  const list = state.versions.map(function(v, i){ return { t: 'done', v: v, i: i }; });
+  list.push({ t: 'active' });
+  const f = state.versions.length ? curIndex() : 0;
+  const start = Math.max(0, Math.min(f - 1, list.length - 4));
+  const win = list.slice(start, start + 4);
+  while (win.length < 4) win.push(null);
+  return [{ t: 'pin' }].concat(win, [state.versions.length >= 3 ? { t: 'grid' } : null]);
+}
+function ribbonCell(s, k, slots){
+  let el;
+  if (!s) el = h('div', { class: 'ritem empty' });
+  else if (s.t === 'pin') el = ideaItem();
+  else if (s.t === 'grid') el = gridItem();
+  else if (s.t === 'done') el = doneItem(s.v, s.i);
+  else el = activeItem();
+  if (s && s.t === 'done' && s.i === curIndex()) el.classList.add('mid');
+  if (s && s.t === 'active') el.classList.add('nxt');
+  return el;
+}
+/* Rond « vue d'ensemble » : ouvre la grille de toutes les étapes */
+function gridItem(){
+  const n = state.versions.length;
+  const btn = h('button', { class: 'rc grid', title: 'Voir toutes les étapes', 'aria-label': 'Voir toutes les étapes', onclick: openOverview });
+  btn.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg>';
+  btn.append(h('span', { class: 'gcnt' }, String(n)));
+  return h('div', { class: 'ritem' }, btn, h('div', { class: 'rl' }, 'Vue'));
+}
+/* Vue d'ensemble : tous les ronds en grille de 6 colonnes (touche un rond pour l'afficher, appui long = ★) */
+function openOverview(){
+  const n = state.versions.length;
+  if (!n) return;
+  const close = function(){ bg.remove(); };
+  const grid = h('div', { class: 'og' });
+  let curBtn = null;
+  state.versions.forEach(function(v, i){
+    const b = doneItem(v, i).firstChild;
+    b.addEventListener('click', function(){ if (!b._lp) close(); }, true);
+    if (i === curIndex()) curBtn = b;
+    grid.append(h('div', {}, b));
+  });
+  const ab = activeItem().firstChild;
+  ab.addEventListener('click', close, true);
+  grid.append(h('div', {}, ab));
+  const bg = h('div', { class: 'sheet-bg', onclick: function(e){ if (e.target === bg) close(); } },
+    h('div', { class: 'sheet' },
+      h('h3', {}, 'Toutes les étapes'),
+      h('p', { class: 'mut' }, n + ' étape' + (n > 1 ? 's' : '') + ' · touche un rond pour l\'afficher · appui long = ★'),
+      grid,
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: close }, 'Fermer'))
+    )
+  );
+  document.body.append(bg);
+  setTimeout(function(){ if (curBtn) curBtn.scrollIntoView({ block: 'center' }); }, 30);
 }
 /* Types de projet : [clé, nom, phrase pour l'IA, consigne propre au type] */
 const IDEA_TYPES = [
@@ -2235,21 +2322,12 @@ function render(){
   document.body.classList.toggle('express', !!settings.express);
 
   const rib = $('#ribbon');
-  const keep = rib.scrollLeft;
   rib.textContent = '';
-  rib.append(ideaItem());
-  rib.append(h('div', { class: 'rlink' }));
-  state.versions.forEach(function(vv, i){
-    rib.append(doneItem(vv, i));
-    rib.append(h('div', { class: 'rlink' }));
-  });
-  rib.append(activeItem());
+  const slots = ribbonSlots();
+  slots.forEach(function(s, k){ rib.append(ribbonCell(s, k, slots)); });
   const grew = rib._n !== state.versions.length;
   rib._n = state.versions.length;
-  if (grew){
-    [].slice.call(rib.querySelectorAll('.ritem'), -2).forEach(function(x){ x.classList.add('new'); });
-    requestAnimationFrame(function(){ rib.scrollTo({ left: rib.scrollWidth, behavior: 'smooth' }); });
-  } else rib.scrollLeft = keep;
+  if (grew) [].slice.call(rib.querySelectorAll('.ritem.mid, .ritem.nxt')).forEach(function(x){ x.classList.add('new'); });
 
   renderInfo();
   syncPreview();
@@ -2465,81 +2543,51 @@ $('#proj').onclick = function(){
   if (!lastVersion()) return;
   if (noteText) noteDetails(curIndex()); else showNote(noteFor(curIndex()));
 };
-/* Ruban sur ordinateur : molette et glisser à la souris */
+/* Ruban : glisser (doigt ou souris) ou molette pour passer d'une étape à l'autre */
 const rb = $('#ribbon');
-let rbDrag = null, rbMoved = false;
+let rbSw = null, rbSwiped = false, rbWheel = 0;
+function stepBy(d){
+  if (busy || !state.versions.length) return;
+  const i = curIndex() + d;
+  if (i < 0 || i >= state.versions.length) return;
+  restore(i);
+}
+rb.addEventListener('pointerdown', function(e){
+  rbSwiped = false;
+  rbSw = (e.pointerType === 'mouse' && e.button !== 0) ? null : { x: e.clientX, y: e.clientY };
+});
+window.addEventListener('pointermove', function(e){
+  if (rbSw && Math.abs(e.clientX - rbSw.x) > 10) [].forEach.call(rb.querySelectorAll('.rc'), function(b){ clearTimeout(b._t); });
+});
+window.addEventListener('pointerup', function(e){
+  if (!rbSw) return;
+  const dx = e.clientX - rbSw.x, dy = e.clientY - rbSw.y;
+  rbSw = null;
+  if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.6){
+    rbSwiped = true;
+    setTimeout(function(){ rbSwiped = false; }, 400);
+    stepBy(dx < 0 ? 1 : -1);
+  }
+});
+window.addEventListener('pointercancel', function(){ rbSw = null; });
 rb.addEventListener('wheel', function(e){
   const d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
   if (!d) return;
-  rb.scrollLeft += e.deltaMode === 1 ? d * 16 : d;
   e.preventDefault();
+  const now = Date.now();
+  if (now - rbWheel < 260) return;
+  rbWheel = now;
+  stepBy(d > 0 ? 1 : -1);
 }, { passive: false });
-rb.addEventListener('pointerdown', function(e){
-  rbMoved = false;
-  if (e.pointerType === 'mouse' && e.button === 0) rbDrag = { x: e.clientX, left: rb.scrollLeft };
-});
-window.addEventListener('pointermove', function(e){
-  if (!rbDrag) return;
-  const dx = e.clientX - rbDrag.x;
-  if (!rbMoved && Math.abs(dx) < 5) return;
-  if (!rbMoved){
-    rbMoved = true;
-    rb.classList.add('drag');
-    [].forEach.call(rb.querySelectorAll('.rc'), function(b){ clearTimeout(b._t); });
-  }
-  rb.scrollLeft = rbDrag.left - dx;
-});
-window.addEventListener('pointerup', function(){
-  rbDrag = null;
-  rb.classList.remove('drag');
-});
 rb.addEventListener('click', function(e){
-  if (rbMoved){ e.stopPropagation(); e.preventDefault(); rbMoved = false; }
+  if (rbSwiped){ e.stopPropagation(); e.preventDefault(); rbSwiped = false; }
 }, true);
 window.addEventListener('resize', fitSoon);
 if (window.ResizeObserver) new ResizeObserver(fitSoon).observe($('.stage'));
 $('#bSay').onclick = toggleSay;
 window.addEventListener('pagehide', function(){ stopSpeak(true); });
-/* Aimantation du ruban : les ronds se calent juste après le ✎ (jamais coupés dessous), y compris en fin de ruban */
-function ribbonMagnet(rib){
-  let timer = 0, holding = false;
-  const items = function(){ return [].slice.call(rib.querySelectorAll('.ritem:not(.pin)')); };
-  const xOf = function(el){ return el.getBoundingClientRect().left - rib.getBoundingClientRect().left + rib.scrollLeft; };
-  const fit = function(){
-    /* la fin du ruban tombe pile sur un cran : on ajuste la marge de droite */
-    const it = items();
-    rib.style.paddingRight = '';
-    if (it.length < 2) return;
-    const step = xOf(it[1]) - xOf(it[0]);
-    const max = rib.scrollWidth - rib.clientWidth;
-    if (step < 20 || max <= 0) return;
-    rib.style.paddingRight = (16 + (step - (max % step)) % step) + 'px';
-  };
-  const snap = function(){
-    if (holding || rib.classList.contains('drag')) return;
-    const it = items();
-    if (it.length < 2) return;
-    const x0 = xOf(it[0]);
-    const max = Math.max(0, rib.scrollWidth - rib.clientWidth);
-    let best = rib.scrollLeft, gap = Infinity;
-    it.map(function(e){ return Math.min(max, Math.max(0, xOf(e) - x0)); }).forEach(function(p){
-      const d = Math.abs(p - rib.scrollLeft);
-      if (d < gap){ gap = d; best = p; }
-    });
-    if (gap > 1) rib.scrollTo({ left: best, behavior: 'smooth' });
-  };
-  const later = function(){ clearTimeout(timer); timer = setTimeout(snap, 140); };
-  const hold = function(){ holding = true; clearTimeout(timer); };
-  const free = function(){ holding = false; later(); };
-  rib.addEventListener('scroll', later, { passive: true });
-  rib.addEventListener('touchstart', hold, { passive: true });
-  rib.addEventListener('touchend', free, { passive: true });
-  rib.addEventListener('touchcancel', free, { passive: true });
-  window.addEventListener('pointerup', later);
-  new MutationObserver(fit).observe(rib, { childList: true });
-  if (window.ResizeObserver) new ResizeObserver(fit).observe(rib);
-  fit();
-}
+/* Le ruban n'a plus de défilement : il affiche 5 places fixes (voir ribbonSlots). Fonction conservée vide. */
+function ribbonMagnet(){}
 ribbonMagnet($('#ribbon'));
 
 (async function init(){
