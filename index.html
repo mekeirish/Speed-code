@@ -1285,15 +1285,22 @@ function stopSpeak(quiet){
   try{ if ('speechSynthesis' in window) speechSynthesis.cancel(); }catch(e){}
   if (!quiet) paintSay('');
 }
-/* Lecture à voix haute avec une voix du téléphone, dans la langue choisie dans les options */
+/* Lecture à voix haute avec une voix du téléphone, dans la langue choisie (le résumé est traduit si besoin) */
 async function speakText(text){
   if (!text) return;
   if (!('speechSynthesis' in window) || !window.SpeechSynthesisUtterance){ toast('Lecture vocale indisponible sur ce navigateur'); return; }
   stopSpeak(true);
   const tok = SAY.tok;
-  const lang = sayLang();
+  let lang = sayLang();
   SAY.utt = 'attente';
   paintSay(text);
+  const base = lang.split('-')[0];
+  if (base !== 'fr'){
+    const tr = await translateSay(text, base);
+    if (SAY.tok !== tok) return;
+    if (tr){ text = tr; paintSay(text); }
+    else { lang = 'fr-FR'; toast('Traduction indisponible (connexion ?) : lecture en français'); }
+  }
   const voices = await voicesReady();
   if (SAY.tok !== tok) return;
   const u = new SpeechSynthesisUtterance(text);
@@ -1306,6 +1313,23 @@ async function speakText(text){
   u.onerror = end;
   SAY.utt = u;
   speechSynthesis.speak(u);
+}
+/* Traduit le résumé (français → langue choisie) avec le service gratuit MyMemory, sans clé. Garde en mémoire les traductions déjà faites. */
+async function translateSay(text, base){
+  SAY.cache = SAY.cache || {};
+  const key = base + '|' + text;
+  if (SAY.cache[key]) return SAY.cache[key];
+  try{
+    const ctl = new AbortController();
+    const timer = setTimeout(function(){ ctl.abort(); }, 7000);
+    const res = await fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(text) + '&langpair=fr|' + base, { signal: ctl.signal });
+    clearTimeout(timer);
+    const j = await res.json();
+    const out = j && j.responseData && j.responseData.translatedText;
+    if (!out || Number(j.responseStatus) !== 200 || /MYMEMORY WARNING|INVALID/i.test(out)) return '';
+    SAY.cache[key] = out;
+    return out;
+  }catch(e){ return ''; }
 }
 function toggleSay(){
   if (!lastVersion()) return;
