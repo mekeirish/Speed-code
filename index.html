@@ -449,26 +449,23 @@ function extractFences(text){
 
 /* Repère les blocs d'un code (tableau de lignes) */
 function indexBlocks(lines){
-  const map = {}, list = [], errors = [];
-  let cur = null;
+  const map = {}, list = [], errors = [], stack = [];
   lines.forEach((ln, i) => {
     let m;
     if ((m = RE_OPEN.exec(ln))){
-      if (cur){ errors.push('Bloc "' + m[1] + '" ouvert à l\'intérieur du bloc "' + cur.name + '" (imbrication interdite)'); return; }
-      cur = { name: m[1], start: i };
+      stack.push({ name: m[1], start: i, depth: stack.length });
     } else if ((m = RE_CLOSE.exec(ln))){
-      if (!cur){ errors.push('#FIN:' + m[1] + ' sans #BLOC correspondant'); return; }
-      if (cur.name !== m[1]){
-        errors.push('#FIN:' + m[1] + ' ne correspond pas à #BLOC:' + cur.name);
-        cur = null; return;
-      }
-      cur.end = i;
-      if (map[cur.name]) errors.push('Bloc "' + cur.name + '" en double');
-      else { map[cur.name] = cur; list.push(cur); }
-      cur = null;
+      const top = stack[stack.length - 1];
+      if (!top){ errors.push('#FIN:' + m[1] + ' sans #BLOC correspondant'); return; }
+      stack.pop();
+      if (top.name !== m[1]){ errors.push('#FIN:' + m[1] + ' ne correspond pas à #BLOC:' + top.name); return; }
+      top.end = i;
+      if (map[top.name]) errors.push('Bloc "' + top.name + '" en double');
+      else { map[top.name] = top; list.push(top); }
     }
   });
-  if (cur) errors.push('Bloc "' + cur.name + '" jamais fermé (#FIN manquant)');
+  stack.forEach(function(b){ errors.push('Bloc "' + b.name + '" jamais fermé (#FIN manquant)'); });
+  list.sort(function(a, b){ return a.start - b.start; });
   return { map, list, errors };
 }
 
@@ -534,17 +531,21 @@ function applyResponse(code, text){
     let m;
     if (cur){
       cur.lines.push(ln);
-      if ((m = RE_CLOSE.exec(ln))){
-        if (m[1] !== cur.name){
+      if ((m = RE_OPEN.exec(ln))){
+        cur.stack.push(m[1]);
+      } else if ((m = RE_CLOSE.exec(ln))){
+        if (cur.stack.length){
+          const top = cur.stack.pop();
+          if (top !== m[1]) errors.push('#FIN:' + m[1] + ' ne correspond pas à #BLOC:' + top);
+        } else if (m[1] !== cur.name){
           errors.push('#FIN:' + m[1] + ' ne correspond pas à #BLOC:' + cur.name);
+          anchor = null; cur = null;
         } else {
           if (seen[cur.name]) errors.push('Bloc "' + cur.name + '" renvoyé plusieurs fois');
           seen[cur.name] = 1;
           ops.push({ type: 'block', name: cur.name, lines: cur.lines, anchor: anchor });
+          anchor = null; cur = null;
         }
-        anchor = null; cur = null;
-      } else if (RE_OPEN.test(ln)){
-        errors.push('Un bloc est ouvert avant la fermeture du bloc "' + cur.name + '"');
       }
       continue;
     }
@@ -554,7 +555,7 @@ function applyResponse(code, text){
       badPos = true;
       continue;
     }
-    if ((m = RE_OPEN.exec(ln))){ cur = { name: m[1], lines: [ln] }; continue; }
+    if ((m = RE_OPEN.exec(ln))){ cur = { name: m[1], lines: [ln], stack: [] }; continue; }
     if ((m = RE_CLOSE.exec(ln))){ if (!badPos) errors.push('#FIN:' + m[1] + ' sans #BLOC correspondant'); continue; }
     if ((m = RE_INSTR.exec(ln))){
       const t = m[1].toUpperCase();
@@ -655,6 +656,10 @@ function ruleNewBlock(){
     + 'Exemple : ' + JO + '#APRES:css:vide' + JC + ' puis ' + JO + '#BLOC:css:filtres' + JC + ' … ' + JO + '#FIN:css:filtres' + JC + '. '
     + 'Ne mets JAMAIS #APRES / #AVANT dans la ligne #BLOC. N\'utilise #APRES / #AVANT que pour un bloc qui n\'existe pas encore.';
 }
+/* Règle « blocs imbriqués » (commune aux prompts envoyés à l'IA) */
+function ruleNested(){
+  return 'Blocs imbriqués : un bloc peut en contenir d\'autres. Renvoie de préférence le plus PETIT bloc qui change. Si tu renvoies un bloc qui en contient d\'autres, garde TOUS ses sous-blocs, avec leurs marqueurs.';
+}
 
 /* Prompt "méthode par blocs" + code courant */
 function buildAskPrompt(code){
@@ -665,6 +670,7 @@ function buildAskPrompt(code){
     '- Réponds UNIQUEMENT avec les blocs modifiés ou ajoutés, COMPLETS (marqueurs inclus), dans UN SEUL bloc de code de 4 backticks. Jamais plusieurs blocs de code.',
     '- Ne renvoie jamais le fichier entier.',
     '- ' + ruleNewBlock(),
+    '- ' + ruleNested(),
     '- Supprimer un bloc : une ligne #SUPPRIMER:nom.',
     '- Ne renomme jamais un bloc existant. Ne change rien d\'autre que ce que je demande, pas de refactoring.',
     '- Tout en haut de ton bloc de code, ajoute UNE ligne qui commence par #RESUME: suivie de 1 à 3 phrases très courtes, en français simple, qui disent à une personne qui ne code pas ce que tu as changé (sans nom de fonction ni jargon). Ce n\'est pas du code : elle sera lue à voix haute.',
@@ -721,6 +727,7 @@ function buildIndexPrompt(code){
     '- Réponds UNIQUEMENT avec les blocs modifiés ou ajoutés, COMPLETS (marqueurs inclus), dans UN SEUL bloc de code de 4 backticks. Jamais plusieurs blocs de code.',
     '- Ne renvoie jamais le fichier entier.',
     '- ' + ruleNewBlock(),
+    '- ' + ruleNested(),
     '- Supprimer un bloc : une ligne #SUPPRIMER:nom.',
     '- Ne renomme jamais un bloc existant. Ne change rien d\'autre que ce que je demande, pas de refactoring.',
     '- Tout en haut de ton bloc de code, ajoute UNE ligne qui commence par #RESUME: suivie de 1 à 3 phrases très courtes, en français simple, qui disent à une personne qui ne code pas ce que tu as changé (sans nom de fonction ni jargon). Ce n\'est pas du code : elle sera lue à voix haute.',
@@ -1460,7 +1467,8 @@ function fmtRuntime(e, code){
   const L = code.split('\n');
   let s = 'Erreur d\'exécution : ' + e.msg;
   if (e.line > 0 && e.line <= L.length){
-    const b = indexBlocks(L).list.find(function(x){ return e.line - 1 >= x.start && e.line - 1 <= x.end; });
+    const inside = indexBlocks(L).list.filter(function(x){ return e.line - 1 >= x.start && e.line - 1 <= x.end; });
+    const b = inside[inside.length - 1];
     s += ' (ligne ' + e.line + (b ? ', bloc "' + b.name + '"' : '') + ') → ' + L[e.line - 1].trim().slice(0, 160);
   }
   return s;
