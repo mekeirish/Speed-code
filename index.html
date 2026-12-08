@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="theme-color" content="#0a0b0f">
+<meta name="theme-color" content="#2c2b30">
 <title>Speed code</title>
 <style>
 :root{
@@ -32,14 +32,15 @@ header{
   border-bottom:1px solid var(--line);
 }
 .brand{display:flex;align-items:center;gap:10px;min-width:0}
+/* Logo = icône de l'application (icon.png du dépôt, réduite à 128 px et intégrée au fichier) */
 .logo{
-  width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex:0 0 34px;
-  font-size:15px;font-weight:700;letter-spacing:.5px;color:#141416;
-  background:linear-gradient(145deg,#e4e6ea,#a9adb6);
-  box-shadow:0 1px 0 rgba(255,255,255,.35) inset,0 4px 12px rgba(0,0,0,.4);
+  width:34px;height:34px;border-radius:10px;flex:0 0 34px;
+  background:#0a0b0f url("data:image/webp;base64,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") center/cover no-repeat;
+  box-shadow:0 0 0 1px rgba(168,184,208,.28),0 4px 12px rgba(0,0,0,.45);
 }
 h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;color:var(--txt)}
-#proj{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(58vw,calc(100vw - 230px))}
+#proj{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:58vw}
+header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 230px))}
 #proj{cursor:pointer}
 #proj.note{color:var(--acc);font-weight:600;animation:fade .25s}
 #proj.note::after{content:" ›";opacity:.7}
@@ -319,7 +320,7 @@ h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;
 
 <header>
   <div class="brand">
-    <div class="logo">S</div>
+    <div class="logo" role="img" aria-label="Speed Code — mes projets"></div>
     <div>
       <h1>Speed Code</h1>
       <div id="proj" class="mut">Colle ton code pour commencer</div>
@@ -2131,27 +2132,6 @@ navigator.serviceWorker.register('./sw.js').catch(err=>console.error(err));
 }
 </script>
 
-<style id="mastercode-signature-style">
-#mastercode-signature{
-  position:fixed;
-  left:0;
-  right:0;
-  bottom:calc(3px + env(safe-area-inset-bottom, 0px));
-  z-index:2147482000;
-  text-align:center;
-  font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
-  font-size:10px;
-  font-weight:500;
-  letter-spacing:.06em;
-  color:rgba(148,163,184,.55);
-  pointer-events:none;
-  user-select:none;
-  -webkit-user-select:none;
-}
-</style>
-<div id="mastercode-signature">Made by Laiche Brahim</div>
-    
-
 <style id="mastercode-native-style">
 html{
   touch-action:manipulation;
@@ -2306,7 +2286,7 @@ input,textarea,[contenteditable="true"]{
 
 <script>
 (function(){
-  var DARK = '#0a0b0f';
+  var DARK = '#2c2b30';
   var LIGHT = '#ffffff';
   var mq = window.matchMedia('(prefers-color-scheme: dark)');
   function apply(){
