@@ -117,7 +117,16 @@ h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;
   padding:8px 14px;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap;transition:transform .12s,background .2s;
 }
 .chip:active{transform:scale(.96)}
-.chip.red{border-color:var(--err);color:#ffb4b8;background:rgba(229,72,77,.16);box-shadow:0 0 0 3px rgba(229,72,77,.14)}
+/* Rapport d'erreur : simple rond rouge, point d'exclamation dessiné (aucun texte) */
+.chip.red{
+  position:relative;width:40px;height:40px;padding:0;border-radius:50%;
+  border-color:var(--err);background:rgba(229,72,77,.16);box-shadow:0 0 0 3px rgba(229,72,77,.14);
+}
+.chip.red::before{content:"";position:absolute;left:50%;top:9px;width:4px;height:14px;margin-left:-2px;border-radius:2px;background:#ff8f93}
+.chip.red::after{content:"";position:absolute;left:50%;bottom:8px;width:5px;height:5px;margin-left:-2.5px;border-radius:50%;background:#ff8f93}
+@media (hover:hover){.chips{cursor:grab}.chips .chip{cursor:pointer}}
+.chips.drag{cursor:grabbing;-webkit-user-select:none;user-select:none}
+.chips.drag .chip{pointer-events:none}
 /* ---------- Formulaire « Idée » ---------- */
 .fm-l{margin:14px 0 6px;font-size:11.5px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.06em}
 .fm-in{
@@ -144,6 +153,18 @@ h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;
   margin:14px -18px calc(-18px - env(safe-area-inset-bottom));padding:12px 18px calc(14px + env(safe-area-inset-bottom));
   background:#1a1a1d;border-top:1px solid var(--line);
 }
+/* ---------- Écran « Ma modification » ---------- */
+.md{display:flex;gap:10px}
+.md-c{
+  flex:1;min-width:0;text-align:left;border:1.5px solid var(--line2);background:var(--card2);color:var(--txt);
+  border-radius:14px;padding:10px 12px;cursor:pointer;font-family:inherit;
+}
+.md-c.on{border-color:var(--acc);background:rgba(168,184,208,.14)}
+.md-c.off{opacity:.4;pointer-events:none}
+.md-c b{display:block;font-size:14px}
+.md-c span{display:block;margin-top:3px;font-size:12px;color:var(--mut);line-height:1.3}
+.lnk{display:block;margin:12px auto 0;background:none;border:0;color:var(--acc);font-size:13px;padding:6px;cursor:pointer;text-decoration:underline}
+.ritem.pin{position:sticky;left:0;z-index:3;border-radius:16px;background:rgba(18,18,20,.55);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
 /* ---------- Mode Express : le strict nécessaire ---------- */
 .express .rl{display:none}
 .express .ribbon{padding:16px 16px 14px}
@@ -525,7 +546,7 @@ function applyResponse(code, text){
   if (errors.length) return { ok: false, errors, warnings };
 
   if (!changes.modified.length && !changes.added.length && !changes.deleted.length){
-    return { ok: false, errors: ['La réponse ne change rien au code (blocs identiques)'], warnings };
+    return { ok: false, same: true, errors: ['La réponse ne change rien au code (blocs identiques)'], warnings };
   }
   const chk = indexBlocks(L);
   if (chk.errors.length) return { ok: false, errors: chk.errors.map(function(e){ return 'Après application : ' + e; }), warnings };
@@ -1297,6 +1318,12 @@ async function submitResponse(raw){
   }
   busy = false;
   if (!r.ok){
+    if (r.same){
+      render();
+      vib(20);
+      toast('Déjà appliqué — ces blocs sont identiques à l\'étape ' + base.n);
+      return;
+    }
     const n = state.attempts.length + 1;
     state.attempts.push({ n: n, time: Date.now(), errors: errors, report: buildReport(n, errors, raw, base, state.attempts) });
     vib([30, 40, 30]);
@@ -1431,11 +1458,12 @@ const STARTER_PROMPT = [
   "Je collerai ce code dans mon outil, puis je te demanderai des modifications."
 ].join("\n");
 function ideaItem(){
+  const started = !!lastVersion();
   const btn = h('button', {
-    class: 'rc idea', title: 'Préparer ma demande pour l\'IA',
-    onclick: openIdea
+    class: 'rc idea', title: started ? 'Demander une modification à l\'IA' : 'Préparer ma demande pour l\'IA',
+    onclick: started ? openChange : openIdea
   }, '✎');
-  return h('div', { class: 'ritem' }, btn, h('div', { class: 'rl' }, 'Idée'));
+  return h('div', { class: 'ritem pin' }, btn, h('div', { class: 'rl' }, started ? 'Modifier' : 'Idée'));
 }
 /* Types de projet : [clé, nom, phrase pour l'IA, consigne propre au type] */
 const IDEA_TYPES = [
@@ -1596,6 +1624,68 @@ function openIdea(){
   );
   document.body.append(bg);
 }
+/* Rond ✎ après le lancement : écran « Ma modification » (demande + choix tout le code / blocs) */
+function openChange(){
+  const v = lastVersion();
+  if (!v){ openIdea(); return; }
+  const hasBlocks = scanBlocks(v.code).list.length > 0;
+  const tok = function(s){ return (Math.max(1, Math.round(s.length / 3.5 / 100)) * 100).toLocaleString('fr-FR'); };
+  let mode = 'full';
+  try{ if (localStorage.getItem('bridge_change_mode') === 'blocks') mode = 'blocks'; }catch(e){}
+  if (!hasBlocks) mode = 'full';
+  const close = function(){ bg.remove(); };
+  const demand = h('textarea', { rows: '4', style: 'font-family:inherit;font-size:15px', placeholder: 'Ex. : ajoute un bouton rouge « Supprimer » sur chaque carte' });
+  demand.value = openChange.draft || '';
+  demand.oninput = function(){ openChange.draft = demand.value; };
+  const mk = function(key, title, sub, off){
+    const b = h('button', { class: 'md-c', type: 'button' }, h('b', {}, title), h('span', {}, sub));
+    b.dataset.k = key;
+    if (off) b.classList.add('off');
+    b.onclick = function(){
+      mode = key;
+      try{ localStorage.setItem('bridge_change_mode', key); }catch(e){}
+      paint();
+    };
+    return b;
+  };
+  const cFull = mk('full', 'Tout le code', 'Simple et sûr · ≈ ' + tok(buildAskPrompt(v.code)) + ' jetons');
+  const cBlocks = mk('blocks', 'Seulement des blocs', hasBlocks ? 'Économique · ≈ ' + tok(buildIndexPrompt(v.code)) + ' jetons' : 'Ce code n\'a pas de blocs', !hasBlocks);
+  const recv = h('button', { class: 'btn ghost', style: 'flex:none;width:100%;margin-top:10px', onclick: function(){ close(); sendBlocks(); } }, 'Envoyer les blocs demandés par l\'IA');
+  const hint = h('p', { class: 'mut', style: 'margin:8px 0 0;font-size:12.5px' });
+  const paint = function(){
+    cFull.classList.toggle('on', mode === 'full');
+    cBlocks.classList.toggle('on', mode === 'blocks');
+    recv.hidden = mode !== 'blocks';
+    hint.textContent = mode === 'blocks'
+      ? 'L\'IA reçoit seulement la liste des blocs et te répond par les noms qu\'elle veut voir. Reviens alors ici et touche « Envoyer les blocs demandés ».'
+      : 'L\'IA reçoit tout le code de l\'étape ' + v.n + ' et répond directement avec les blocs modifiés.';
+  };
+  const bg = h('div', { class: 'sheet-bg', onclick: function(e){ if (e.target === bg) close(); } },
+    h('div', { class: 'sheet' },
+      h('h3', {}, 'Ma modification'),
+      h('p', { class: 'mut' }, 'À partir de l\'étape ' + v.n + ' · écris ce que tu veux changer, copie, puis colle à ton IA.'),
+      demand,
+      h('div', { class: 'fm-l' }, 'Ce que l\'IA reçoit'),
+      h('div', { class: 'md' }, cFull, cBlocks),
+      hint,
+      recv,
+      h('div', { class: 'row' },
+        h('button', { class: 'btn ghost', onclick: close }, 'Annuler'),
+        h('button', { class: 'btn', onclick: function(){
+          const ask = demand.value.trim();
+          const text = (mode === 'blocks' ? buildIndexPrompt(v.code) : buildAskPrompt(v.code)) + ask;
+          openChange.draft = '';
+          close();
+          copyText(text, mode === 'blocks'
+            ? 'Index + demande copiés — l\'IA te répondra par des noms de blocs'
+            : (ask ? 'Demande + code copiés — colle-les à ton IA' : 'Code copié — ajoute ta demande à la fin'));
+        } }, 'Copier la demande')),
+      h('button', { class: 'lnk', type: 'button', onclick: function(){ close(); openIdea(); } }, 'Revoir mon idée de départ')
+    )
+  );
+  paint();
+  document.body.append(bg);
+}
 
 function activeItem(){
   const i = state.versions.length;
@@ -1630,20 +1720,43 @@ function renderInfo(){
     if (v.warnings && v.warnings.length) box.append(h('div', { class: 'warn' }, '⚠ ' + short(v.warnings.join(' ; '), 100)));
   }
 
-  if (v && !busy){
+  if (v && !busy && state.attempts.length){
     const chips = h('div', { class: 'chips' });
-    chips.append(h('button', { class: 'chip', onclick: askBlocks }, 'Demander des blocs'));
-    chips.append(h('button', { class: 'chip', onclick: sendBlocks }, 'Envoyer les blocs demandés'));
-    chips.append(h('button', { class: 'chip', onclick: function(){
-      copyText(buildAskPrompt(lastVersion().code), 'Demande + code copiés — ajoute ta demande à la fin');
-    } }, 'Copier la demande pour l\'IA'));
     state.attempts.forEach(function(a){
-      chips.append(h('button', { class: 'chip red', onclick: function(){
-        copyText(a.report, 'Rapport d\'erreur ' + a.n + ' copié');
-      } }, 'Rapport d\'erreur ' + a.n));
+      chips.append(h('button', {
+        class: 'chip red', title: 'Rapport d\'erreur ' + a.n, 'aria-label': 'Copier le rapport d\'erreur ' + a.n,
+        onclick: function(){ copyText(a.report, 'Rapport d\'erreur ' + a.n + ' copié'); }
+      }));
     });
+    hScroll(chips);
     box.append(chips);
   }
+}
+/* Défilement horizontal à la molette et au glisser (souris) pour une rangée de boutons */
+function hScroll(el){
+  let down = false, moved = false, x0 = 0, s0 = 0;
+  el.addEventListener('wheel', function(e){
+    if (el.scrollWidth <= el.clientWidth) return;
+    el.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+    e.preventDefault();
+  }, { passive: false });
+  el.addEventListener('pointerdown', function(e){
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    down = true; moved = false; x0 = e.clientX; s0 = el.scrollLeft;
+  });
+  el.addEventListener('pointermove', function(e){
+    if (!down) return;
+    const dx = e.clientX - x0;
+    if (!moved && Math.abs(dx) < 5) return;
+    if (!moved){ moved = true; el.classList.add('drag'); try{ el.setPointerCapture(e.pointerId); }catch(err){} }
+    el.scrollLeft = s0 - dx;
+  });
+  const end = function(){ down = false; el.classList.remove('drag'); };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('click', function(e){
+    if (moved){ e.stopPropagation(); e.preventDefault(); moved = false; }
+  }, true);
 }
 
 function syncPreview(){
