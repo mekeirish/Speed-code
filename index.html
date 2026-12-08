@@ -408,6 +408,8 @@ const RE_CLOSE = /^\s*(?:\/\*|<\!--|\/\/)\s*#FIN:(\S+?)\s*(?:\*\/|-->)?\s*$/i;
 const RE_INSTR = /^\s*(?:\/\*|<\!--|\/\/)?\s*#(APRES|AVANT|SUPPRIMER)\s*:\s*(\S+?)\s*(?:\*\/|-->)?\s*$/i;
 /* Ligne de résumé écrite par l'IA : #RESUME: 1 à 3 phrases (lue à voix haute) */
 const RE_SAY = /^\s*(?:\/\*|<\!--|\/\/)?\s*#R[EÉ]SUM[EÉ]\s*:\s*(.*?)\s*(?:\*\/|-->)?\s*$/i;
+/* Erreur fréquente de l'IA : « #BLOC:nom #APRES:autre » sur une seule ligne */
+const RE_BADPOS = /#BLOC:\S+\s+#(?:APRES|AVANT)\s*:/i;
 
 /* Extrait le contenu des blocs de code ``` / ```` d'un texte */
 function extractFences(text){
@@ -510,6 +512,7 @@ function applyResponse(code, text){
   const seen = {};
   let say = '';
 
+  let badPos = false;
   for (const ln of lines){
     let m;
     if (cur){
@@ -529,8 +532,13 @@ function applyResponse(code, text){
       continue;
     }
     if ((m = RE_SAY.exec(ln))){ say += (say ? ' ' : '') + m[1]; continue; }
+    if (RE_BADPOS.test(ln)){
+      if (!badPos) errors.push('Marqueur invalide « ' + short(ln.trim(), 70) + ' » : #APRES / #AVANT s\'écrit sur sa PROPRE ligne, juste avant #BLOC, jamais dans la ligne #BLOC');
+      badPos = true;
+      continue;
+    }
     if ((m = RE_OPEN.exec(ln))){ cur = { name: m[1], lines: [ln] }; continue; }
-    if ((m = RE_CLOSE.exec(ln))){ errors.push('#FIN:' + m[1] + ' sans #BLOC correspondant'); continue; }
+    if ((m = RE_CLOSE.exec(ln))){ if (!badPos) errors.push('#FIN:' + m[1] + ' sans #BLOC correspondant'); continue; }
     if ((m = RE_INSTR.exec(ln))){
       const t = m[1].toUpperCase();
       if (t === 'SUPPRIMER') ops.push({ type: 'delete', name: m[2] });
@@ -614,7 +622,7 @@ function buildReport(n, errors, response, base, prev){
   r += errors.map(function(e, i){ return (i + 1) + '. ' + e; }).join('\n');
   r += '\n\nRien n\'a changé dans mon code (je suis toujours à l\'étape ' + base.n + '). ';
   r += 'Renvoie les blocs concernés corrigés, COMPLETS (marqueurs #BLOC/#FIN inclus), dans UN SEUL bloc de code de 4 backticks. ';
-  r += 'N\'utilise #APRES / #AVANT que pour un bloc qui n\'existe pas encore. Ne renomme aucun bloc, ne change rien d\'autre.';
+  r += 'Ne renomme aucun bloc, ne change rien d\'autre, ne renvoie jamais le fichier entier.\n\nRAPPEL DE SYNTAXE — ' + ruleNewBlock();
   if (prev.length){
     r += '\n\nLes essais précédents ont aussi échoué :\n';
     r += prev.map(function(a){ return '- Essai ' + a.n + ' : ' + a.errors.join(' | '); }).join('\n');
@@ -624,16 +632,22 @@ function buildReport(n, errors, response, base, prev){
   r += '\n\nTA RÉPONSE FAUTIVE :\n' + FENCE + '\n' + resp + '\n' + FENCE + '\n';
   return r;
 }
+/* Règle « nouveau bloc » avec la syntaxe exacte (commune à tous les prompts envoyés à l'IA) */
+function ruleNewBlock(){
+  return 'Nouveau bloc : écris AVANT lui, sur sa PROPRE ligne, ' + JO + '#APRES:nom_existant' + JC + ' (ou ' + JO + '#AVANT:nom_existant' + JC + '; en HTML : ' + OC + '#APRES:nom_existant' + CC + '), puis le bloc normal. '
+    + 'Exemple : ' + JO + '#APRES:css:vide' + JC + ' puis ' + JO + '#BLOC:css:filtres' + JC + ' … ' + JO + '#FIN:css:filtres' + JC + '. '
+    + 'Ne mets JAMAIS #APRES / #AVANT dans la ligne #BLOC. N\'utilise #APRES / #AVANT que pour un bloc qui n\'existe pas encore.';
+}
 
 /* Prompt "méthode par blocs" + code courant */
 function buildAskPrompt(code){
   return [
     'MÉTHODE PAR BLOCS — règles pour ta réponse',
     '',
-    '- Le code ci-dessous est découpé en blocs délimités par des marqueurs :  …  (JS/CSS) ou ' + OC + '#BLOC:nom' + CC + ' … ' + OC + '#FIN:nom' + CC + ' (HTML).',
+    '- Le code ci-dessous est découpé en blocs délimités par des marqueurs : ' + JO + '#BLOC:nom' + JC + ' … ' + JO + '#FIN:nom' + JC + ' (JS/CSS) ou ' + OC + '#BLOC:nom' + CC + ' … ' + OC + '#FIN:nom' + CC + ' (HTML).',
     '- Réponds UNIQUEMENT avec les blocs modifiés ou ajoutés, COMPLETS (marqueurs inclus), dans UN SEUL bloc de code de 4 backticks. Jamais plusieurs blocs de code.',
     '- Ne renvoie jamais le fichier entier.',
-    '- Nouveau bloc : écris une ligne #APRES:nom_existant (ou #AVANT:nom_existant) juste avant lui. N\'utilise #APRES / #AVANT que pour un bloc qui n\'existe pas encore.',
+    '- ' + ruleNewBlock(),
     '- Supprimer un bloc : une ligne #SUPPRIMER:nom.',
     '- Ne renomme jamais un bloc existant. Ne change rien d\'autre que ce que je demande, pas de refactoring.',
     '- Tout en haut de ton bloc de code, ajoute UNE ligne qui commence par #RESUME: suivie de 1 à 3 phrases très courtes, en français simple, qui disent à une personne qui ne code pas ce que tu as changé (sans nom de fonction ni jargon). Ce n\'est pas du code : elle sera lue à voix haute.',
@@ -689,7 +703,7 @@ function buildIndexPrompt(code){
     '- Le code est découpé en blocs délimités par des marqueurs : ' + JO + '#BLOC:nom' + JC + ' … ' + JO + '#FIN:nom' + JC + ' (JS/CSS) ou ' + OC + '#BLOC:nom' + CC + ' … ' + OC + '#FIN:nom' + CC + ' (HTML). Les blocs peuvent être imbriqués.',
     '- Réponds UNIQUEMENT avec les blocs modifiés ou ajoutés, COMPLETS (marqueurs inclus), dans UN SEUL bloc de code de 4 backticks. Jamais plusieurs blocs de code.',
     '- Ne renvoie jamais le fichier entier.',
-    '- Nouveau bloc : écris une ligne #APRES:nom_existant (ou #AVANT:nom_existant) juste avant lui. N\'utilise #APRES / #AVANT que pour un bloc qui n\'existe pas encore.',
+    '- ' + ruleNewBlock(),
     '- Supprimer un bloc : une ligne #SUPPRIMER:nom.',
     '- Ne renomme jamais un bloc existant. Ne change rien d\'autre que ce que je demande, pas de refactoring.',
     '- Tout en haut de ton bloc de code, ajoute UNE ligne qui commence par #RESUME: suivie de 1 à 3 phrases très courtes, en français simple, qui disent à une personne qui ne code pas ce que tu as changé (sans nom de fonction ni jargon). Ce n\'est pas du code : elle sera lue à voix haute.',
@@ -1648,9 +1662,15 @@ function buildIdeaPrompt(f){
     L.push('- Un bloc = une fonction, un groupe de règles CSS ou une section HTML. Noms uniques, préfixés : fn:, css:, html:, const:. Exemples : fn:ajouterTache, css:.carte, html:entete, const:CONFIG.');
     L.push('- Chaque #BLOC a son #FIN du même nom ; jamais un bloc dans un autre ; jamais de marqueur à l\'intérieur d\'une chaîne de caractères ou d\'un template.');
     L.push('- Dans le JavaScript, n\'écris jamais « ' + '</' + 'script> » en clair : écris « <\\/script> ».');
+    L.push('');
+    L.push('POUR MES DEMANDES SUIVANTES (important, retiens-le) : quand je te demanderai une modification, réponds UNIQUEMENT avec les blocs modifiés ou ajoutés, COMPLETS (marqueurs inclus), dans UN SEUL bloc de code de 4 backticks. Ne renvoie jamais le fichier entier.');
+    L.push('- ' + ruleNewBlock());
+    L.push('- Supprimer un bloc : une ligne #SUPPRIMER:nom.');
+    L.push('- Ne renomme jamais un bloc existant. Ne change rien d\'autre que ce que je demande, pas de refactoring.');
+    L.push('- Tout en haut de ton bloc de code, ajoute UNE ligne qui commence par #RESUME: suivie de 1 à 3 phrases très courtes, en français simple, qui disent à une personne qui ne code pas ce que tu as changé (sans nom de fonction ni jargon). Ce n\'est pas du code : elle sera lue à voix haute.');
   }
   L.push('');
-  L.push('FORMAT DE TA RÉPONSE : une courte phrase, puis TOUT le fichier dans UN SEUL bloc de code entouré de 4 backticks (' + FENCE + 'html … ' + FENCE + '). Rien d\'autre dans ce bloc de code.');
+  L.push('FORMAT DE TA PREMIÈRE RÉPONSE : une courte phrase, puis TOUT le fichier dans UN SEUL bloc de code entouré de 4 backticks (' + FENCE + 'html … ' + FENCE + '). Rien d\'autre dans ce bloc de code.');
   return L.join('\n');
 }
 /* Formulaire « Idée » : nom, type, style, couleur, besoins -> prompt de départ */
