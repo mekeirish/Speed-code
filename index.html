@@ -173,16 +173,25 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 282px))}
   background-attachment:fixed;
 }
 .ritem.pin .rc{width:60px;height:60px}
-/* ---------- Ruban à 6 places : ✎ · 4 places d'étapes (qui se remplissent de gauche à droite) · vue d'ensemble ---------- */
+/* ---------- Ruban : ✎ fixe à gauche · étapes qui défilent · ⊞ fixe à droite (dès 3 étapes) ---------- */
 #ribbon{
-  display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:start;
-  overflow:visible;padding:16px 4px 8px;cursor:default;touch-action:pan-y;
+  container-type:inline-size;display:flex;align-items:flex-start;overflow:visible;padding:16px 4px 8px;cursor:default;
   -webkit-mask-image:none;mask-image:none;
 }
 .express #ribbon{padding-bottom:14px}
-#ribbon .ritem{width:auto;min-width:0;position:relative}
+#ribbon .ritem{flex:0 0 15vw;width:15vw;min-width:0;position:relative}
+@supports (width:1cqw){
+  #ribbon .ritem{flex:0 0 min(calc(100cqw / 6),84px);width:min(calc(100cqw / 6),84px)}
+}
 #ribbon .ritem.pin{position:relative;left:auto;background:none}
 #ribbon .ritem.empty{visibility:hidden}
+.rscroll{
+  flex:1 1 0;min-width:0;display:flex;align-items:flex-start;overflow-x:auto;overflow-y:hidden;
+  padding:10px 0 6px;margin:-10px 0 -6px;touch-action:pan-x;overscroll-behavior-x:contain;
+  scrollbar-width:none;cursor:grab;
+}
+.rscroll::-webkit-scrollbar{display:none}
+.rscroll.drag{cursor:grabbing}
 #ribbon .rc{width:54px;height:54px}
 #ribbon .rl{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* rond « vue d'ensemble » */
@@ -202,6 +211,38 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 282px))}
 .og .rc.star::before{width:16px;height:16px;font-size:9px;left:-4px;top:-4px}
 .og .cnt{min-width:18px;height:18px;font-size:10px;top:-5px;right:-5px}
 .og .rc.done:not(.cur){opacity:.78}
+/* ---------- Branches : anneau de couleur, pastille, bulle d'appui long ---------- */
+.rc.done.br{border:3px solid var(--br)}
+.rc.active.br{border-color:var(--br)}
+.rc.active.br::before{border-color:var(--br)}
+.og .rc.done.off{opacity:.38}
+.fk{
+  position:absolute;left:-6px;bottom:-5px;height:20px;min-width:20px;border-radius:10px;padding:0 5px 0 4px;gap:2px;
+  background:#141416;color:var(--br,var(--acc));border:2px solid var(--bg);font-size:11px;font-weight:800;
+  display:flex;align-items:center;justify-content:center;
+}
+.fk b{font-weight:800;font-size:11px}
+.og .fk{height:16px;min-width:16px;left:-5px;bottom:-4px;font-size:9px}
+.bov{position:fixed;inset:0;z-index:95}
+.bub{
+  position:fixed;min-width:230px;max-width:min(320px,92vw);background:#222226;border:1px solid var(--line2);
+  border-radius:16px;padding:8px;box-shadow:0 14px 40px rgba(0,0,0,.55);animation:fade .15s;
+}
+.brow{display:flex;gap:6px}
+.bbtn{
+  flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:11px 8px;border-radius:12px;
+  border:1px solid var(--line2);background:var(--card);color:var(--txt);font-size:13.5px;font-weight:700;cursor:pointer;
+}
+.bhd{margin:10px 4px 6px;font-size:11.5px;color:var(--mut)}
+.bstack{display:flex;flex-direction:column;gap:6px;max-height:38dvh;overflow-y:auto}
+.balt{
+  display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:12px;border:1px solid var(--line2);
+  background:var(--card);color:var(--txt);font-size:13.5px;cursor:pointer;text-align:left;
+}
+.balt.on{border-color:var(--acc)}
+.bdot{width:18px;height:18px;border-radius:50%;flex:none;border:3px solid var(--br,var(--line2));background:var(--card2)}
+.btx{flex:1;font-weight:700}
+.bsub{color:var(--mut);font-size:12px}
 /* ---------- Mode Express : le strict nécessaire ---------- */
 .express .rl{display:none}
 .express .ribbon{padding:16px 16px 14px}
@@ -1636,6 +1677,72 @@ function curIndex(){
   const c = state.cur;
   return (Number.isInteger(c) && c >= 0 && c < n) ? c : n - 1;
 }
+/* ARBRE DES ÉTAPES : chaque étape sait de quelle étape elle vient (« from »).
+   par[i] = parent · kids[i] = suites · start[i] = cette étape ouvre une branche · br[i] = branche (0 = tronc) */
+function tree(){
+  const vs = state.versions, n = vs.length;
+  const par = [], kids = [], start = [], br = [];
+  for (let i = 0; i < n; i++) kids.push([]);
+  for (let i = 0; i < n; i++){
+    let p = i === 0 ? -1 : (vs[i].from || vs[i].n - 1) - 1;
+    if (i > 0 && !(p >= 0 && p < i)) p = i - 1;
+    par.push(p);
+    if (p >= 0) kids[p].push(i);
+  }
+  for (let i = 0; i < n; i++){
+    start.push(i > 0 && (!!vs[i].nb || kids[par[i]][0] !== i));
+    br.push(i === 0 ? 0 : (start[i] ? i : br[par[i]]));
+  }
+  return { par: par, kids: kids, start: start, br: br };
+}
+const BR_COLORS = ['#ff7a7a', '#ffb454', '#7ddc8a', '#4fd2e6', '#b794ff', '#ff86c2'];
+/* Couleur d'une branche (b = numéro de sa première étape ; 0 = tronc, sans couleur) */
+function brColor(t, b){
+  if (!b) return '';
+  let k = 0;
+  for (let j = 1; j <= b; j++) if (t.start[j]) k++;
+  return BR_COLORS[(k - 1) % BR_COLORS.length];
+}
+/* Couleur que prendra la prochaine branche créée */
+function nextBrColor(t){
+  let k = 0;
+  for (let j = 1; j < t.start.length; j++) if (t.start[j]) k++;
+  return BR_COLORS[k % BR_COLORS.length];
+}
+/* Suite suivie quand on avance : la dernière choisie, sinon la plus récente */
+function prefKid(t, i){
+  const k = t.kids[i];
+  if (!k.length) return -1;
+  const p = state.versions[i].pc;
+  return (p !== undefined && k.indexOf(p) >= 0) ? p : k[k.length - 1];
+}
+/* Dernière étape de la ligne qui part de i */
+function leafOf(t, i){
+  let g = 0;
+  while (g++ < 5000){ const c = prefKid(t, i); if (c < 0) return i; i = c; }
+  return i;
+}
+/* La ligne affichée : de la première étape jusqu'à la dernière, en passant par l'étape affichée */
+function lineOf(t, cur){
+  const out = [];
+  for (let i = cur; i >= 0; i = t.par[i]) out.unshift(i);
+  let i = cur;
+  while ((i = prefKid(t, i)) >= 0) out.push(i);
+  return out;
+}
+/* Affiche l'étape i et retient le chemin pour que la ligne la traverse */
+function setCur(i){
+  const t = tree();
+  state.cur = i;
+  state.fork = null;
+  for (let c = i; t.par[c] >= 0; c = t.par[c]) state.versions[t.par[c]].pc = c;
+}
+/* Peut-on coller une réponse ? Oui au bout d'une ligne, ou après « Brancher ici » */
+function canPaste(){
+  if (!state.versions.length) return true;
+  const cur = curIndex();
+  return state.fork === cur || tree().kids[cur].length === 0;
+}
 
 async function save(){
   try{
@@ -1713,6 +1820,7 @@ function fmtRuntime(e, code){
 
 async function onActive(){
   if (busy) return;
+  if (!canPaste()){ toast('Appui long sur le rond de l\'étape → « Brancher ici », puis colle'); return; }
   softError = '';
   const text = settings.pasteOnTap ? await readClip() : await pasteSheet('Colle ici le code ou la réponse de l\'IA, puis valide.');
   if (text === null) return;
@@ -1782,12 +1890,14 @@ async function submitResponse(raw){
     render();
     return;
   }
+  const bi = curIndex();
+  const forked = state.fork === bi || tree().kids[bi].length > 0;
   state.versions.push({
-    id: Date.now(), n: state.versions.length + 1, from: base.n, kind: 'blocks', code: r.code, time: Date.now(),
+    id: Date.now(), n: state.versions.length + 1, from: base.n, nb: forked, kind: 'blocks', code: r.code, time: Date.now(),
     summary: describe(r.changes), names: [].concat(r.changes.modified, r.changes.added, r.changes.deleted),
     warnings: r.warnings || [], rt: rt, say: r.say || ''
   });
-  state.cur = state.versions.length - 1;
+  setCur(state.versions.length - 1);
   state.attempts = [];
   await save();
   render();
@@ -1817,7 +1927,7 @@ async function restore(i){
   const prev = last;
   const ok = i !== last;
   if (!ok) return;
-  state.cur = i;
+  setCur(i);
   state.attempts = [];
   softError = '';
   stopSpeak();
@@ -1856,18 +1966,25 @@ function activeText(){
   const failed = state.attempts.length > 0;
   const la = failed ? state.attempts[state.attempts.length - 1] : null;
   let title, sub;
-  const old = !first && curIndex() < state.versions.length - 1;
+  const old = !first && !canPaste();
+  const forked = !first && state.fork === curIndex();
   if (first){
     title = 'Étape 1 · Coller le code de départ';
     sub = settings.pasteOnTap ? 'Copie ton code HTML, puis touche ce rond · pas de code ? Commence par « Idée »' : 'Touche ce rond, puis colle ton code HTML · pas de code ? Commence par « Idée »';
   } else if (failed){
     title = 'Étape ' + (state.versions.length + 1) + ' · Coller la correction de l\'IA';
     sub = 'Essai ' + la.n + ' échoué : ' + short(la.errors[0], 120);
+  } else if (forked){
+    title = 'Étape ' + (state.versions.length + 1) + ' · Nouvelle branche';
+    sub = 'Colle la réponse de l\'IA : elle part de l\'étape ' + lastVersion().n + ' (la suite existante est masquée, rien n\'est perdu)';
   } else {
     title = 'Étape ' + (state.versions.length + 1) + ' · Coller la réponse de l\'IA';
     sub = settings.pasteOnTap ? 'Copie les blocs de l\'IA, puis touche le rond' : 'Touche le rond, puis colle la réponse de l\'IA';
   }
-  if (old) sub = 'Tu regardes l\'étape ' + (curIndex() + 1) + ' · glisse ou touche ⊞ pour revenir à la dernière, puis colle la réponse de l\'IA (rien n\'est perdu)';
+  if (old){
+    title = 'Tu regardes l\'étape ' + lastVersion().n;
+    sub = 'Pour continuer depuis ici : appui long sur son rond → « Brancher ici ». Sinon glisse jusqu\'au bout de la ligne.';
+  }
   if (busy) sub = busyMsg;
   if (softError) sub = softError;
   return { title: title, sub: sub, first: first, failed: failed };
@@ -1875,8 +1992,11 @@ function activeText(){
 
 function doneItem(v, i){
   const last = i === curIndex();
+  const tr = tree();
+  const col = brColor(tr, tr.br[i]);
   const btn = h('button', {
-    class: 'rc done' + (last ? ' cur' : '') + (v.star ? ' star' : ''), style: nodeStyle(i),
+    class: 'rc done' + (last ? ' cur' : '') + (v.star ? ' star' : '') + (col ? ' br' : ''),
+    style: nodeStyle(i) + (col ? ';--br:' + col : ''),
     title: last ? 'Version actuelle' : 'Revenir à l\'étape ' + v.n,
     onclick: function(){ if (btn._lp){ btn._lp = false; return; } restore(i); },
     onpointerdown: function(){
@@ -1884,11 +2004,9 @@ function doneItem(v, i){
       clearTimeout(btn._t);
       btn._t = setTimeout(function(){
         btn._lp = true;
-        v.star = !v.star;
-        btn.classList.toggle('star', !!v.star);
         vib(20);
-        showNote(v.star ? 'Étape ' + v.n + ' marquée ★' : 'Marque retirée');
-        save();
+        openBubble(btn, i);
+        setTimeout(function(){ btn._lp = false; }, 700);
       }, 450);
     },
     onpointerup: function(){ clearTimeout(btn._t); },
@@ -1896,6 +2014,12 @@ function doneItem(v, i){
     onpointercancel: function(){ clearTimeout(btn._t); },
     oncontextmenu: function(e){ e.preventDefault(); }
   }, String(v.n));
+  const nk = tr.kids[i].length;
+  if (nk >= 2 || (state.fork === i && nk >= 1)){
+    const fk = h('span', { class: 'fk' });
+    fk.innerHTML = forkIcon(11) + '<b>' + nk + '</b>';
+    btn.append(fk);
+  }
   return h('div', { class: 'ritem' }, btn, h('div', { class: 'rl' + (last ? ' on' : '') }, v.kind === 'init' ? 'Départ' : 'Étape ' + v.n));
 }
 const STARTER_PROMPT = [
@@ -1919,17 +2043,23 @@ function ideaItem(){
   }, '✎');
   return h('div', { class: 'ritem pin' }, btn, h('div', { class: 'rl' }, started ? 'Modifier' : 'Idée'));
 }
-/* Les 6 places du ruban : ✎ · 4 places d'étapes · vue d'ensemble.
-   Les étapes (et le rond d'attente) se remplissent de gauche à droite : étape 1 au rond 2, étape 2 au rond 3, etc.
-   Quand il y en a plus de 4, la fenêtre glisse pour garder l'étape affichée visible, avec ses voisines. */
+/* Les ronds qui défilent : toute la ligne affichée (+ le rond d'attente si on peut coller).
+   Les autres branches sont masquées (voir ⊞ et l'appui long). */
 function ribbonSlots(){
-  const list = state.versions.map(function(v, i){ return { t: 'done', v: v, i: i }; });
-  list.push({ t: 'active' });
-  const f = state.versions.length ? curIndex() : 0;
-  const start = Math.max(0, Math.min(f - 1, list.length - 4));
-  const win = list.slice(start, start + 4);
-  while (win.length < 4) win.push(null);
-  return [{ t: 'pin' }].concat(win, [state.versions.length >= 3 ? { t: 'grid' } : null]);
+  const vs = state.versions;
+  const t = tree();
+  const cur = vs.length ? curIndex() : -1;
+  let list = [];
+  if (vs.length && state.fork === cur){
+    const up = [];
+    for (let i = cur; i >= 0; i = t.par[i]) up.unshift(i);
+    list = up.map(function(i){ return { t: 'done', v: vs[i], i: i }; });
+    list.push({ t: 'active' });
+  } else {
+    if (vs.length) list = lineOf(t, cur).map(function(i){ return { t: 'done', v: vs[i], i: i }; });
+    if (!vs.length || t.kids[cur].length === 0) list.push({ t: 'active' });
+  }
+  return list;
 }
 function ribbonCell(s, k, slots){
   let el;
@@ -1950,32 +2080,103 @@ function gridItem(){
   btn.append(h('span', { class: 'gcnt' }, String(n)));
   return h('div', { class: 'ritem' }, btn, h('div', { class: 'rl' }, 'Vue'));
 }
-/* Vue d'ensemble : tous les ronds en grille de 6 colonnes (touche un rond pour l'afficher, appui long = ★) */
+/* Vue d'ensemble : tous les ronds (toutes les branches) en grille de 6 colonnes.
+   Les ronds hors de la ligne affichée sont estompés ; un clic dessus bascule sur leur branche. */
 function openOverview(){
   const n = state.versions.length;
   if (!n) return;
   const close = function(){ bg.remove(); };
   const grid = h('div', { class: 'og' });
+  const line = new Set(lineOf(tree(), curIndex()));
   let curBtn = null;
   state.versions.forEach(function(v, i){
     const b = doneItem(v, i).firstChild;
+    if (!line.has(i)) b.classList.add('off');
     b.addEventListener('click', function(){ if (!b._lp) close(); }, true);
     if (i === curIndex()) curBtn = b;
     grid.append(h('div', {}, b));
   });
-  const ab = activeItem().firstChild;
-  ab.addEventListener('click', close, true);
-  grid.append(h('div', {}, ab));
+  if (canPaste()){
+    const ab = activeItem().firstChild;
+    ab.addEventListener('click', close, true);
+    grid.append(h('div', {}, ab));
+  }
   const bg = h('div', { class: 'sheet-bg', onclick: function(e){ if (e.target === bg) close(); } },
     h('div', { class: 'sheet' },
       h('h3', {}, 'Toutes les étapes'),
-      h('p', { class: 'mut' }, n + ' étape' + (n > 1 ? 's' : '') + ' · touche un rond pour l\'afficher · appui long = ★'),
+      h('p', { class: 'mut' }, n + ' étape' + (n > 1 ? 's' : '') + ' · touche un rond pour l\'afficher · appui long = ★ ou branche'),
       grid,
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: close }, 'Fermer'))
     )
   );
   document.body.append(bg);
   setTimeout(function(){ if (curBtn) curBtn.scrollIntoView({ block: 'center' }); }, 30);
+}
+/* Petite icône de branche */
+function forkIcon(s){
+  return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5" r="2.4"/><circle cx="6" cy="19" r="2.4"/><circle cx="18" cy="8" r="2.4"/><path d="M6 7.4v9.2M18 10.4c0 4-6 3-11 7"/></svg>';
+}
+/* « Brancher ici » : la suite existante est masquée, le rond d'attente prend la couleur de la nouvelle branche */
+async function startFork(i){
+  if (busy) return;
+  if (i !== curIndex()) await restore(i);
+  state.fork = i;
+  render();
+  toast('Nouvelle branche · colle la réponse de l\'IA');
+}
+function cancelFork(){
+  state.fork = null;
+  render();
+}
+/* Appui long sur un rond : ★ favori, ⑂ brancher ici, et la pile des autres suites s'il y en a */
+function openBubble(btn, i){
+  const vs = state.versions, v = vs[i], t = tree();
+  const born = Date.now();
+  const close = function(){ ov.remove(); };
+  const forkHere = state.fork === i;
+  const bub = h('div', { class: 'bub' });
+  const starBtn = h('button', { class: 'bbtn', onclick: function(){
+    close();
+    v.star = !v.star;
+    btn.classList.toggle('star', !!v.star);
+    vib(20);
+    showNote(v.star ? 'Étape ' + v.n + ' marquée ★' : 'Marque retirée');
+    save();
+  } }, v.star ? '★ Retirer' : '☆ Favori');
+  const forkBtn = h('button', { class: 'bbtn', onclick: function(){
+    close();
+    if (forkHere) cancelFork(); else startFork(i);
+  } });
+  forkBtn.innerHTML = forkHere ? '✕ Annuler la branche' : forkIcon(15) + ' Brancher ici';
+  bub.append(h('div', { class: 'brow' }, starBtn, forkBtn));
+
+  let f = -1;
+  if (t.kids[i].length >= 2 || (forkHere && t.kids[i].length >= 1)) f = i;
+  else if (t.br[i] > 0) f = t.par[t.br[i]];
+  const alts = f >= 0 ? t.kids[f] : [];
+  if (alts.length >= 2 || (forkHere && alts.length >= 1)){
+    const onLine = new Set(lineOf(t, curIndex()));
+    bub.append(h('div', { class: 'bhd' }, 'Suites après l\'étape ' + vs[f].n));
+    const stack = h('div', { class: 'bstack' });
+    alts.forEach(function(c){
+      const col = brColor(t, t.br[c]);
+      let len = 1;
+      for (let x = c; (x = prefKid(t, x)) >= 0;) len++;
+      const leaf = leafOf(t, c);
+      stack.append(h('button', {
+        class: 'balt' + (onLine.has(c) && !forkHere ? ' on' : ''), style: col ? '--br:' + col : '',
+        onclick: function(){ close(); restore(leaf); }
+      }, h('span', { class: 'bdot' }), h('span', { class: 'btx' }, 'Étape ' + vs[c].n + (t.br[c] === 0 ? ' · principale' : '')), h('span', { class: 'bsub' }, len + (len > 1 ? ' étapes' : ' étape'))));
+    });
+    bub.append(stack);
+  }
+  const ov = h('div', { class: 'bov', onclick: function(e){ if (e.target === ov && Date.now() - born > 350) close(); } }, bub);
+  document.body.append(ov);
+  const r = btn.getBoundingClientRect(), bw = bub.offsetWidth, bh = bub.offsetHeight;
+  let top = r.bottom + 12;
+  if (top + bh > window.innerHeight - 8) top = Math.max(8, r.top - bh - 12);
+  bub.style.left = Math.max(8, Math.min(window.innerWidth - bw - 8, r.left + r.width / 2 - bw / 2)) + 'px';
+  bub.style.top = top + 'px';
 }
 /* Types de projet : [clé, nom, phrase pour l'IA, consigne propre au type] */
 const IDEA_TYPES = [
@@ -2171,8 +2372,10 @@ function activeItem(){
   const i = state.versions.length;
   const t = activeText();
   const bad = t.failed || !!softError;
+  const forkOn = !!state.versions.length && state.fork === curIndex();
   const btn = h('button', {
-    class: 'rc active' + (bad ? ' fail' : '') + (busy ? ' busy' : ''), style: nodeStyle(i),
+    class: 'rc active' + (bad ? ' fail' : '') + (busy ? ' busy' : '') + (forkOn ? ' br' : ''),
+    style: nodeStyle(i) + (forkOn ? ';--br:' + nextBrColor(tree()) : ''),
     onclick: onActive
   }, busy ? h('div', { class: 'spin' }) : String(i + 1),
      (!busy && state.attempts.length) ? h('span', { class: 'cnt' }, String(state.attempts.length)) : null);
@@ -2322,12 +2525,32 @@ function render(){
   document.body.classList.toggle('express', !!settings.express);
 
   const rib = $('#ribbon');
+  const keepSc = rib._sc ? rib._sc.scrollLeft : 0;
   rib.textContent = '';
-  const slots = ribbonSlots();
-  slots.forEach(function(s, k){ rib.append(ribbonCell(s, k, slots)); });
+  const list = ribbonSlots();
+  const sc = h('div', { class: 'rscroll' });
+  rib.append(ideaItem());
+  list.forEach(function(s, k){ sc.append(ribbonCell(s, k, list)); });
+  rib.append(sc);
+  if (state.versions.length >= 3) rib.append(gridItem());
+  rib._sc = sc;
+  hScroll(sc);
   const grew = rib._n !== state.versions.length;
   rib._n = state.versions.length;
   if (grew) [].slice.call(rib.querySelectorAll('.ritem.mid, .ritem.nxt')).forEach(function(x){ x.classList.add('new'); });
+
+  /* Défilement : on garde la position, sauf si l'étape affichée ou le nombre d'étapes a changé (on la recentre) */
+  const cwid = sc.firstChild ? sc.firstChild.getBoundingClientRect().width : 64;
+  const curI = state.versions.length ? curIndex() : -1;
+  let fpos = 0;
+  list.forEach(function(s, k){ if (s.i === curI) fpos = k; });
+  const skey = curI + ':' + state.versions.length + ':' + state.fork;
+  const moved = rib._k !== skey;
+  rib._k = skey;
+  sc.scrollLeft = keepSc;
+  if (moved) requestAnimationFrame(function(){
+    sc.scrollTo({ left: Math.max(0, Math.min((fpos - 1) * cwid, sc.scrollWidth - sc.clientWidth)), behavior: 'smooth' });
+  });
 
   renderInfo();
   syncPreview();
@@ -2543,45 +2766,20 @@ $('#proj').onclick = function(){
   if (!lastVersion()) return;
   if (noteText) noteDetails(curIndex()); else showNote(noteFor(curIndex()));
 };
-/* Ruban : glisser (doigt ou souris) ou molette pour passer d'une étape à l'autre */
+/* Ruban : les étapes défilent (doigt, glisser à la souris ou molette) ; ✎ et ⊞ restent fixes */
 const rb = $('#ribbon');
-let rbSw = null, rbSwiped = false, rbWheel = 0;
 function stepBy(d){
   if (busy || !state.versions.length) return;
-  const i = curIndex() + d;
-  if (i < 0 || i >= state.versions.length) return;
-  restore(i);
+  const t = tree(), cur = curIndex();
+  const j = d > 0 ? prefKid(t, cur) : t.par[cur];
+  if (j >= 0) restore(j);
 }
-rb.addEventListener('pointerdown', function(e){
-  rbSwiped = false;
-  rbSw = (e.pointerType === 'mouse' && e.button !== 0) ? null : { x: e.clientX, y: e.clientY };
-});
+let rbX = null;
+rb.addEventListener('pointerdown', function(e){ rbX = e.clientX; });
 window.addEventListener('pointermove', function(e){
-  if (rbSw && Math.abs(e.clientX - rbSw.x) > 10) [].forEach.call(rb.querySelectorAll('.rc'), function(b){ clearTimeout(b._t); });
+  if (rbX !== null && Math.abs(e.clientX - rbX) > 8) [].forEach.call(rb.querySelectorAll('.rc'), function(b){ clearTimeout(b._t); });
 });
-window.addEventListener('pointerup', function(e){
-  if (!rbSw) return;
-  const dx = e.clientX - rbSw.x, dy = e.clientY - rbSw.y;
-  rbSw = null;
-  if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.6){
-    rbSwiped = true;
-    setTimeout(function(){ rbSwiped = false; }, 400);
-    stepBy(dx < 0 ? 1 : -1);
-  }
-});
-window.addEventListener('pointercancel', function(){ rbSw = null; });
-rb.addEventListener('wheel', function(e){
-  const d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-  if (!d) return;
-  e.preventDefault();
-  const now = Date.now();
-  if (now - rbWheel < 260) return;
-  rbWheel = now;
-  stepBy(d > 0 ? 1 : -1);
-}, { passive: false });
-rb.addEventListener('click', function(e){
-  if (rbSwiped){ e.stopPropagation(); e.preventDefault(); rbSwiped = false; }
-}, true);
+window.addEventListener('pointerup', function(){ rbX = null; });
 window.addEventListener('resize', fitSoon);
 if (window.ResizeObserver) new ResizeObserver(fitSoon).observe($('.stage'));
 $('#bSay').onclick = toggleSay;
