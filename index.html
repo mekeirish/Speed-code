@@ -40,7 +40,7 @@ header{
 }
 h1{margin:0;font-size:16px;font-weight:650;letter-spacing:.3px;line-height:1.15;color:var(--txt)}
 #proj{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:58vw}
-header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 230px))}
+header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 282px))}
 #proj{cursor:pointer}
 #proj.note{color:var(--acc);font-weight:600;animation:fade .25s}
 #proj.note::after{content:" ›";opacity:.7}
@@ -199,30 +199,25 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 230px))}
   border:1px solid var(--line2);background:var(--card2);color:var(--txt);border-radius:9px;
   min-width:32px;height:28px;font-size:14px;cursor:pointer;padding:0 7px;
 }
-/* ---------- Bande son (sous l'aperçu, en dehors de l'écran) ---------- */
+/* ---------- Sous-titre de la lecture (bande sous l'aperçu, visible seulement pendant la lecture) ---------- */
 .say{
-  flex:0 0 auto;display:flex;align-items:center;gap:8px;width:0;min-width:100%;
-  padding:5px 8px;background:#17171a;border-top:1px solid var(--line);
+  flex:0 0 auto;display:none;align-items:center;width:0;min-width:100%;
+  padding:6px 8px;background:#17171a;border-top:1px solid var(--line);
 }
+.say.on{display:flex}
 .say[hidden]{display:none}
-.phone.full .say{padding-bottom:calc(5px + env(safe-area-inset-bottom))}
-.saybtn{
-  flex:0 0 38px;width:38px;height:38px;border-radius:50%;padding:0;cursor:pointer;
-  border:1px solid rgba(168,184,208,.45);background:rgba(18,18,20,.78);color:var(--txt);
-  display:grid;place-items:center;transition:transform .12s,border-color .2s;
-}
-.saybtn:active{transform:scale(.92)}
-.saybtn .st{display:none}
-.say.on .saybtn{border-color:var(--acc);color:var(--acc);box-shadow:0 0 0 3px rgba(168,184,208,.18)}
-.say.on .saybtn .pl{display:none}
-.say.on .saybtn .st{display:block}
+.phone.full .say{padding-bottom:calc(6px + env(safe-area-inset-bottom))}
+/* Bouton son (dans la barre du haut) */
+#bSay .st{display:none}
+#bSay.on{border-color:var(--acc);color:var(--acc);box-shadow:0 0 0 3px rgba(168,184,208,.18)}
+#bSay.on .pl{display:none}
+#bSay.on .st{display:block}
 /* Sous-titre : UNE seule ligne, qui défile horizontalement si elle est trop longue */
 .saytxt{
-  display:none;flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;
+  display:block;flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;
   font-size:12.5px;line-height:20px;color:var(--txt);padding:7px 11px;border-radius:19px;
-  background:rgba(18,18,20,.88);border:1px solid var(--line2);
+  background:rgba(18,18,20,.88);border:1px solid var(--line2);animation:fade .25s;
 }
-.say.on .saytxt{display:block;animation:fade .25s}
 .sayin{display:inline-block;white-space:nowrap}
 .sayin.run{animation:saymove var(--dur,6s) linear .6s forwards}
 @keyframes saymove{from{transform:translateX(0)}to{transform:translateX(calc(-1 * var(--d,0px)))}}
@@ -357,6 +352,10 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 230px))}
     </div>
   </div>
 <div class="bar" id="bar" hidden>
+  <button id="bSay" class="ic" type="button" title="Écouter le résumé" aria-label="Écouter ou arrêter le résumé de l'étape">
+    <svg class="pl" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+    <svg class="st" width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
+  </button>
   <button id="bCopy" class="ic" title="Copier le code" aria-label="Copier le code">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15V5.5A2.5 2.5 0 0 1 7.5 3H15"/></svg>
   </button>
@@ -396,10 +395,6 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 230px))}
 </div>
     </div>
 <div class="say" id="say" hidden>
-  <button id="bSay" class="saybtn" type="button" title="Écouter le résumé" aria-label="Écouter ou arrêter le résumé de l'étape">
-    <svg class="pl" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
-    <svg class="st" width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
-  </button>
   <div class="saytxt" id="sayTxt"></div>
 </div>
   </div>
@@ -1302,8 +1297,11 @@ function sayText(i){
 function paintSay(text){
   const box = $('#sayTxt');
   box.textContent = '';
+  const was = $('#say').classList.contains('on');
   $('#say').classList.toggle('on', !!text);
+  $('#bSay').classList.toggle('on', !!text);
   $('#bSay').title = text ? 'Arrêter la lecture' : 'Écouter le résumé';
+  if (was !== !!text) fitPreview();
   if (!text) return;
   const inner = h('span', { class: 'sayin' }, text);
   box.append(inner);
