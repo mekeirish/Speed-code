@@ -199,6 +199,26 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 230px))}
   border:1px solid var(--line2);background:var(--card2);color:var(--txt);border-radius:9px;
   min-width:32px;height:28px;font-size:14px;cursor:pointer;padding:0 7px;
 }
+/* ---------- Bouton son (en bas à gauche de l'aperçu) ---------- */
+.say{position:absolute;left:8px;bottom:8px;z-index:5;display:flex;align-items:flex-end;gap:8px;max-width:calc(100% - 16px);pointer-events:none}
+.say[hidden]{display:none}
+.saybtn{
+  pointer-events:auto;flex:0 0 38px;width:38px;height:38px;border-radius:50%;padding:0;cursor:pointer;
+  border:1px solid rgba(168,184,208,.45);background:rgba(18,18,20,.78);color:var(--txt);
+  display:grid;place-items:center;box-shadow:0 4px 14px rgba(0,0,0,.45);
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);transition:transform .12s,border-color .2s;
+}
+.saybtn:active{transform:scale(.92)}
+.saybtn .st{display:none}
+.say.on .saybtn{border-color:var(--acc);color:var(--acc);box-shadow:0 0 0 3px rgba(168,184,208,.18),0 4px 14px rgba(0,0,0,.45)}
+.say.on .saybtn .pl{display:none}
+.say.on .saybtn .st{display:block}
+.saytxt{
+  display:none;min-width:0;font-size:12.5px;line-height:1.35;color:var(--txt);padding:8px 11px;border-radius:14px;
+  background:rgba(18,18,20,.88);border:1px solid var(--line2);animation:fade .25s;
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+}
+.say.on .saytxt{display:block}
 .screen{position:relative;flex:0 0 auto;overflow:hidden;background:#0c0c0e}
 .screen iframe{position:absolute;left:0;top:0;border:0;background:#fff;transform-origin:0 0}
 .empty{
@@ -357,6 +377,13 @@ header:has(#bar:not([hidden])) #proj{max-width:min(58vw,calc(100vw - 230px))}
         sandbox="allow-scripts allow-modals allow-forms allow-popups allow-same-origin allow-downloads"
         allow="camera; microphone; geolocation; fullscreen; clipboard-write; autoplay"></iframe>
       <div class="empty" id="empty"><div><b><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg></b>L'aperçu en direct<br>apparaîtra ici</div></div>
+<div class="say" id="say" hidden>
+  <button id="bSay" class="saybtn" type="button" title="Écouter le résumé" aria-label="Écouter ou arrêter le résumé de l'étape">
+    <svg class="pl" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+    <svg class="st" width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>
+  </button>
+  <div class="saytxt" id="sayTxt"></div>
+</div>
     </div>
   </div>
 </section>
@@ -379,6 +406,8 @@ const CC = '-->';
 const RE_OPEN  = /^\s*(?:\/\*|<\!--|\/\/)\s*#BLOC:(\S+?)\s*(?:\*\/|-->)?\s*$/i;
 const RE_CLOSE = /^\s*(?:\/\*|<\!--|\/\/)\s*#FIN:(\S+?)\s*(?:\*\/|-->)?\s*$/i;
 const RE_INSTR = /^\s*(?:\/\*|<\!--|\/\/)?\s*#(APRES|AVANT|SUPPRIMER)\s*:\s*(\S+?)\s*(?:\*\/|-->)?\s*$/i;
+/* Ligne de résumé écrite par l'IA : #RESUME: 1 à 3 phrases (lue à voix haute) */
+const RE_SAY = /^\s*(?:\/\*|<\!--|\/\/)?\s*#R[EÉ]SUM[EÉ]\s*:\s*(.*?)\s*(?:\*\/|-->)?\s*$/i;
 
 /* Extrait le contenu des blocs de code ``` / ```` d'un texte */
 function extractFences(text){
@@ -479,6 +508,7 @@ function applyResponse(code, text){
   const ops = [];
   let cur = null, anchor = null, stray = 0;
   const seen = {};
+  let say = '';
 
   for (const ln of lines){
     let m;
@@ -498,6 +528,7 @@ function applyResponse(code, text){
       }
       continue;
     }
+    if ((m = RE_SAY.exec(ln))){ say += (say ? ' ' : '') + m[1]; continue; }
     if ((m = RE_OPEN.exec(ln))){ cur = { name: m[1], lines: [ln] }; continue; }
     if ((m = RE_CLOSE.exec(ln))){ errors.push('#FIN:' + m[1] + ' sans #BLOC correspondant'); continue; }
     if ((m = RE_INSTR.exec(ln))){
@@ -556,7 +587,15 @@ function applyResponse(code, text){
   if (chk.errors.length) return { ok: false, errors: chk.errors.map(function(e){ return 'Après application : ' + e; }), warnings };
   const out = L.join('\n');
   if (/<\/html>/i.test(code) && !/<\/html>/i.test(out)) return { ok: false, errors: ['Après application : </html> a disparu'], warnings };
-  return { ok: true, code: out, changes, warnings };
+  return { ok: true, code: out, changes, warnings, say: cleanSay(say) };
+}
+/* Nettoie le résumé de l'IA : texte simple, 260 caractères maximum, coupé à la fin d'une phrase */
+function cleanSay(s){
+  s = String(s || '').replace(/<[^>]*>/g, ' ').replace(/\*\/|-->/g, ' ').replace(/[`*_#]/g, '').replace(/\s+/g, ' ').trim();
+  if (s.length <= 260) return s;
+  const cut = s.slice(0, 260);
+  const k = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+  return k > 80 ? cut.slice(0, k + 1) : cut.replace(/\s\S*$/, '') + '…';
 }
 
 function plural(n, w){ return n + ' ' + w + (n > 1 ? 's' : ''); }
@@ -597,6 +636,7 @@ function buildAskPrompt(code){
     '- Nouveau bloc : écris une ligne #APRES:nom_existant (ou #AVANT:nom_existant) juste avant lui. N\'utilise #APRES / #AVANT que pour un bloc qui n\'existe pas encore.',
     '- Supprimer un bloc : une ligne #SUPPRIMER:nom.',
     '- Ne renomme jamais un bloc existant. Ne change rien d\'autre que ce que je demande, pas de refactoring.',
+    '- Tout en haut de ton bloc de code, ajoute UNE ligne qui commence par #RESUME: suivie de 1 à 3 phrases très courtes, en français simple, qui disent à une personne qui ne code pas ce que tu as changé (sans nom de fonction ni jargon). Ce n\'est pas du code : elle sera lue à voix haute.',
     '',
     'CODE ACTUEL :',
     FENCE,
@@ -652,6 +692,7 @@ function buildIndexPrompt(code){
     '- Nouveau bloc : écris une ligne #APRES:nom_existant (ou #AVANT:nom_existant) juste avant lui. N\'utilise #APRES / #AVANT que pour un bloc qui n\'existe pas encore.',
     '- Supprimer un bloc : une ligne #SUPPRIMER:nom.',
     '- Ne renomme jamais un bloc existant. Ne change rien d\'autre que ce que je demande, pas de refactoring.',
+    '- Tout en haut de ton bloc de code, ajoute UNE ligne qui commence par #RESUME: suivie de 1 à 3 phrases très courtes, en français simple, qui disent à une personne qui ne code pas ce que tu as changé (sans nom de fonction ni jargon). Ce n\'est pas du code : elle sera lue à voix haute.',
     '- Pour demander un bloc, donne son NOM EXACT de l\'index (jamais un nom de fonction seul). Ne modifie jamais un bloc que je ne t\'ai pas envoyé.',
     '',
     'INDEX DES BLOCS (je ne t\'envoie pas tout le code, seulement les noms) :',
@@ -1184,6 +1225,55 @@ function showNote(txt){
     noteTimer = setTimeout(function(){ noteText = ''; paintProj(); }, 4500);
   }
 }
+const SAY = { utt: null };
+/* Résumé automatique (quand l'IA n'en a pas écrit) */
+function autoSay(i){
+  const v = state.versions[i];
+  if (!v) return '';
+  if (v.kind === 'init' || i === 0){
+    return 'Étape 1. Le code de départ est prêt' + (v.blocks ? ', découpé en ' + plural(v.blocks, 'bloc') : '') + '.';
+  }
+  const items = noteList(i).items.slice(0, 3).map(function(t, k){ return k ? t.charAt(0).toLowerCase() + t.slice(1) : t; });
+  return 'Étape ' + v.n + '. ' + items.join(', ') + '.';
+}
+function sayText(i){
+  const v = state.versions[i];
+  return v ? (v.say || autoSay(i)) : '';
+}
+/* Bouton son : état « lecture en cours » + sous-titre */
+function paintSay(text){
+  $('#sayTxt').textContent = text || '';
+  $('#say').classList.toggle('on', !!text);
+  $('#bSay').title = text ? 'Arrêter la lecture' : 'Écouter le résumé';
+}
+function stopSpeak(quiet){
+  SAY.utt = null;
+  try{ if ('speechSynthesis' in window) speechSynthesis.cancel(); }catch(e){}
+  if (!quiet) paintSay('');
+}
+/* Lecture à voix haute avec la voix française du téléphone (gratuit, sans connexion) */
+function speakText(text){
+  if (!text) return;
+  if (!('speechSynthesis' in window) || !window.SpeechSynthesisUtterance){ toast('Lecture vocale indisponible sur ce navigateur'); return; }
+  stopSpeak(true);
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'fr-FR';
+  const fr = speechSynthesis.getVoices().filter(function(x){ return /^fr/i.test(x.lang); });
+  const pick = fr.filter(function(x){ return /^fr[-_]FR$/i.test(x.lang); })[0] || fr[0];
+  if (pick) u.voice = pick;
+  const end = function(){ if (SAY.utt === u){ SAY.utt = null; paintSay(''); } };
+  u.onend = end;
+  u.onerror = end;
+  SAY.utt = u;
+  paintSay(text);
+  speechSynthesis.speak(u);
+}
+function toggleSay(){
+  if (!lastVersion()) return;
+  if (SAY.utt){ stopSpeak(); vib(8); return; }
+  vib(8);
+  speakText(sayText(curIndex()));
+}
 /* Index de la version affichée (toutes les versions sont conservées) */
 function curIndex(){
   const n = state.versions.length;
@@ -1338,7 +1428,7 @@ async function submitResponse(raw){
   state.versions.push({
     id: Date.now(), n: state.versions.length + 1, from: base.n, kind: 'blocks', code: r.code, time: Date.now(),
     summary: describe(r.changes), names: [].concat(r.changes.modified, r.changes.added, r.changes.deleted),
-    warnings: r.warnings || [], rt: rt
+    warnings: r.warnings || [], rt: rt, say: r.say || ''
   });
   state.cur = state.versions.length - 1;
   state.attempts = [];
@@ -1346,6 +1436,7 @@ async function submitResponse(raw){
   render();
   celebrate();
   showNote(noteFor(state.cur));
+  if (settings.autoSpeak) speakText(sayText(state.cur));
 }
 
 function celebrate(){
@@ -1372,6 +1463,7 @@ async function restore(i){
   state.cur = i;
   state.attempts = [];
   softError = '';
+  stopSpeak();
   await save();
   render();
   showNote(noteFor(i));
@@ -1769,10 +1861,13 @@ function syncPreview(){
   if (!v){
     if (previewId !== null){ f.srcdoc = ''; previewId = null; }
     $('#empty').hidden = false;
+    $('#say').hidden = true;
+    stopSpeak(true);
     $('#pLabel').textContent = 'Aperçu';
     return;
   }
   $('#empty').hidden = true;
+  $('#say').hidden = false;
   $('#pLabel').textContent = '● Étape ' + v.n;
   if (previewId !== v.id){ f.srcdoc = v.code; previewId = v.id; }
 }
@@ -1872,6 +1967,8 @@ function render(){
 const OPTIONS = [
   { key: 'express', title: 'Express',
     desc: 'Masque les textes explicatifs : seuls les ronds, les boutons utiles et les erreurs restent affichés, pour gagner de la place.' },
+  { key: 'autoSpeak', title: 'Lecture automatique',
+    desc: 'Le résumé de chaque nouvelle étape est lu à voix haute. Le bouton son, en bas à gauche de l\'aperçu, le relit quand tu veux.' },
   { key: 'pasteOnTap', title: 'Coller au clic',
     desc: 'Touche le rond actif : le presse-papiers est collé directement. Désactivé : une zone de texte s\'ouvre pour coller à la main.' },
   { key: 'runtimeTest', title: 'Test d\'exécution automatique',
@@ -2069,6 +2166,8 @@ rb.addEventListener('click', function(e){
 }, true);
 window.addEventListener('resize', fitSoon);
 if (window.ResizeObserver) new ResizeObserver(fitSoon).observe($('.stage'));
+$('#bSay').onclick = toggleSay;
+window.addEventListener('pagehide', function(){ stopSpeak(true); });
 /* Aimantation du ruban : les ronds se calent juste après le ✎ (jamais coupés dessous), y compris en fin de ruban */
 function ribbonMagnet(rib){
   let timer = 0, holding = false;
